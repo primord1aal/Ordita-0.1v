@@ -1,6 +1,6 @@
 # Защищённое подключение истории, координат и карточек поездки
 
-Цель — `orbita-mobile-test`, Project Ref `fjqghohhohgvwlmefdmo`. Защищённая ветка `codex/orbita-e2e-test-060` по-прежнему на `8c64185566e019ad63b5adb370e253ec975ef756`. Для Preview и Apply подготовлен серверный коммит `6abf555931738ae9e26a777624cc448148b52793`. Он добавляет только SQL-кандидаты, проверку и защищённый workflow. Перечень файлов не пересекается с путями запуска CI сборки APK. [Сравнение коммитов](https://github.com/primord1aal/Ordita-0.1v/compare/8c64185566e019ad63b5adb370e253ec975ef756...6abf555931738ae9e26a777624cc448148b52793)
+Цель — `orbita-mobile-test`, Project Ref `fjqghohhohgvwlmefdmo`. Защищённая ветка `codex/orbita-e2e-test-060` обновлена до серверного коммита `6abf555931738ae9e26a777624cc448148b52793` обычным fast-forward с `8c64185566e019ad63b5adb370e253ec975ef756`. Он добавляет только SQL-кандидаты, проверку и защищённый workflow. Перечень файлов не пересекается с путями запуска CI сборки APK. [Сравнение коммитов](https://github.com/primord1aal/Ordita-0.1v/compare/8c64185566e019ad63b5adb370e253ec975ef756...6abf555931738ae9e26a777624cc448148b52793)
 
 ## Состав пакета и проверки
 
@@ -15,6 +15,8 @@
 Локально на PostgreSQL 17.11 проверены 11 сценариев Trips и 12 сценариев общей инфраструктуры Maps. В том числе проверены реальные синтетические строки заказов, очередь и квота карт, восстановление зашифрованной копии, отзыв доступа и сессии, запрет чужой истории и позиции, очистка и просрочка позиции, права изменения автомобиля, отказ при изменении базы и откат всего пакета. Облачный Preview подтвердит совпадение фактического каталога с эталоном, точное восстановление копии и репетицию в контейнере без сети. Копия охватывает четыре SQL-схемы из уже одобренного процесса Maps. Полное восстановление проекта, ключей Auth и Storage этой процедурой не подтверждается.
 
 ## Допуск Preview
+
+Trips Preview №46181183047 запущен, `verify` и `entry` прошли. [Страница запуска](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46181183047)
 
 1. Владелец отдельно разрешает перевести `codex/orbita-e2e-test-060` с `8c64185566e019ad63b5adb370e253ec975ef756` на `6abf555931738ae9e26a777624cc448148b52793` обычным fast-forward и запустить только Trips Preview. [Защищённая ветка](https://github.com/primord1aal/Ordita-0.1v/tree/codex/orbita-e2e-test-060)
 2. В существующем Environment `orbita-mobile-test-orders-migrations` владелец устанавливает `ORBITA_DISPATCH_ALLOWED_SHA=6abf555931738ae9e26a777624cc448148b52793` и `ORBITA_DISPATCH_ALLOWED_OPERATION=preview`. Остальные контрольные переменные и пароль БД, CA и фраза шифрования используются из действующего процесса Maps. [Environment](https://github.com/primord1aal/Ordita-0.1v/settings/environments)
