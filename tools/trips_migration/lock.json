@@ -1,0 +1,23 @@
+{
+  "workflow": "orbita-trips-migration.yml",
+  "version": "202611290001",
+  "name": "trip_integration",
+  "executor": "orbita_trips_transaction_v1",
+  "sha256": "f3e8afc9d2ac83fdd79ee4f1f1f4d9c5c5c3298fcd3ad16323785e442cadc24e",
+  "sources": [
+    {
+      "path": "supabase/proposals/orbita_trip_history.sql",
+      "sha256": "2f6fcfba1a3e426fe609c8bd4cfd06cea588a2c8e6649b81522e496a0396a0bc"
+    },
+    {
+      "path": "supabase/proposals/orbita_trip_location.sql",
+      "sha256": "02ed0926c80ed2de8e060ee21bbdfa2f5cfd9c36292622831bba2dc99fdb61b1"
+    },
+    {
+      "path": "supabase/proposals/orbita_trip_people.sql",
+      "sha256": "06f7f525e2397be6c650cab7833caa02b726858c4a2ea1205d9501398163b2e4"
+    }
+  ],
+  "before_catalog_sha256": "33e5d6c3cd46a5b722febee287147a5eb505222dbdbd363965695a51799ff185",
+  "after_catalog_sha256": "2c2e28607c6e1318ee273ba0933ccc2521c67366ddf68d606f33ebd466969def"
+}

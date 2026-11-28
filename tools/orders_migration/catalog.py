@@ -17,8 +17,9 @@ def quoted(values):
 def acl_sql(expr, default):
     return "(select coalesce(jsonb_agg(jsonb_build_array(case when qacl.grantee=0 then 'PUBLIC' else pg_get_userbyid(qacl.grantee) end,pg_get_userbyid(qacl.grantor),qacl.privilege_type,qacl.is_grantable) order by qacl.grantee::regrole::text collate \"C\",qacl.grantor::regrole::text collate \"C\",qacl.privilege_type collate \"C\"),'[]') from aclexplode(nullif(coalesce(" + expr + ',' + default + "),'{}'::aclitem[])) qacl)"
 
-def catalog_sql(app_only=False, orders_only=False, auth_only=False):
-    rel_filter = "n.nspname in ('public','orbita_mobile_private','auth','supabase_migrations')"
+def catalog_sql(app_only=False, orders_only=False, auth_only=False, *, extra_schemas=()):
+    schemas = quoted(('public', 'orbita_mobile_private', 'auth', 'supabase_migrations', *extra_schemas))
+    rel_filter = f"n.nspname in ({schemas})"
     fun_filter = rel_filter
     if app_only:
         rel_filter = "n.nspname in ('public','orbita_mobile_private') and c.relname in (" + quoted(APP_REL) + ')'
@@ -30,7 +31,7 @@ def catalog_sql(app_only=False, orders_only=False, auth_only=False):
         rel_filter = "n.nspname='auth'"
         fun_filter = rel_filter
     # Semantic ACLs/names/definitions rather than OIDs or ACL storage order rather than OIDs: equal after pg_restore.
-    schema_filter = "nspname='orbita_mobile_private'" if app_only else ("false" if orders_only else ("nspname='auth'" if auth_only else "nspname in ('auth','public','orbita_mobile_private','supabase_migrations')"))
+    schema_filter = "nspname='orbita_mobile_private'" if app_only else ("false" if orders_only else ("nspname='auth'" if auth_only else f"nspname in ({schemas})"))
     return """select jsonb_build_object(
       'schemas',(select coalesce(jsonb_agg(jsonb_build_array(nspname,pg_get_userbyid(nspowner),""" + acl_sql('nspacl',"acldefault('n',nspowner)") + """) order by nspname),'[]') from pg_namespace where """ + schema_filter + """),
       'relations' ,(select coalesce(jsonb_agg(jsonb_build_array(n.nspname,c.relname,c.relkind,
