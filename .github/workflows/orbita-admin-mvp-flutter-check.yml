@@ -1,0 +1,31 @@
+name: Orbita dispatcher Flutter check
+on:
+  push:
+    branches: [codex/orbita-admin-mvp-flutter-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/orbita_mobile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Flutter
+        run: |
+          sdk_dir="$RUNNER_TEMP/orbita-flutter"
+          git clone --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$sdk_dir"
+          test "$(git -C "$sdk_dir" rev-parse HEAD)" = c197ca5199e9ee5661e865596c9c07294dfab51c
+          echo "$sdk_dir/bin" >> "$GITHUB_PATH"
+      - name: Analyze and test dispatch without Android SDK
+        run: |
+          flutter config --no-analytics
+          flutter precache --linux
+          flutter pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib/src/orders/dispatch_controller.dart lib/src/orders/dispatch_panel.dart lib/src/orders/trip_people.dart lib/src/orders/trip_location.dart test/dispatch_controller_test.dart
+          flutter analyze --fatal-infos --no-pub
+          flutter test --no-pub test/dispatch_controller_test.dart test/trip_location_test.dart
