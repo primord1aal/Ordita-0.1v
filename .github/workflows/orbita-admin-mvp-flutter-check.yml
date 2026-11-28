@@ -26,6 +26,6 @@ jobs:
           flutter config --no-analytics
           flutter precache --linux
           flutter pub get --enforce-lockfile
-          dart format --output=none --set-exit-if-changed lib/src/orders/dispatch_controller.dart lib/src/orders/dispatch_panel.dart lib/src/orders/trip_people.dart lib/src/orders/trip_location.dart test/dispatch_controller_test.dart
+          dart format --output=none --set-exit-if-changed lib/src/orders/dispatch_controller.dart lib/src/orders/dispatch_panel.dart lib/src/orders/order_models.dart lib/src/screens/passenger_screen.dart test/dispatch_controller_test.dart
           flutter analyze --fatal-infos --no-pub
           flutter test --no-pub test/dispatch_controller_test.dart test/trip_location_test.dart
