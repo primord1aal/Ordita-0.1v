@@ -429,7 +429,7 @@ window.addEventListener('pagehide', leave);
 try {
   if (!globalThis.isSecureContext) throw new Error('https');
   const response = await fetch('./config.json', {
-    redirect: 'error', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(5_000),
+    redirect: 'error', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(5_000),
   });
   if (!response.ok) throw new Error('config');
   const { publishableKey } = await response.json();
