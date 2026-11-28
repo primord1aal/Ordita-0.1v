@@ -18,23 +18,36 @@ class Trip {
   Trip(Map<String, dynamic> data)
     : id = data['id'] as String,
       requestId = data['request_id'] as String,
-      passengerId = data['passenger_id'] as String,
+      passengerId = data['passenger_id'] as String?,
       driverId = data['driver_id'] as String?,
+      fareKopecks = data['fare_kopecks'] as int?,
       pickup = _point(data['pickup']),
       destination = _point(data['destination']),
       status = data['status'] as String,
       cancellationReason = data['cancellation_reason'] as String?,
       expiresAt = DateTime.parse(data['expires_at'] as String),
       version = data['version'] as int {
-    if (!labels.containsKey(status) || version < 1) {
+    if (!labels.containsKey(status) ||
+        version < 1 ||
+        (fareKopecks != null && fareKopecks! <= 0)) {
       throw const FormatException();
     }
   }
-  final String id, requestId, passengerId, status;
-  final String? driverId, cancellationReason;
+  final String id, requestId, status;
+  final String? passengerId, driverId, cancellationReason;
   final OrderPoint pickup, destination;
   final DateTime expiresAt;
   final int version;
+  final int? fareKopecks;
+  String? get fareLabel {
+    final kopecks = fareKopecks;
+    if (kopecks == null) return null;
+    final rubles = (kopecks / 100)
+        .toStringAsFixed(kopecks % 100 == 0 ? 0 : 2)
+        .replaceAll('.', ',');
+    return 'Тариф: $rubles ₽';
+  }
+
   bool get active => status != 'completed' && status != 'cancelled';
   String get label => cancellationReason == 'search_timeout'
       ? 'Свободная машина не найдена за 5 минут'

@@ -69,7 +69,7 @@
         </div>
         <div class="scroll" tabindex="0" role="region" aria-labelledby="orders-title">
           <table>
-            <thead><tr><th scope="col">Заказ</th><th scope="col">Откуда / куда</th><th scope="col">Состояние</th><th scope="col">Создан</th></tr></thead>
+            <thead><tr><th scope="col">Заказ</th><th scope="col">Откуда / куда</th><th scope="col">Состояние</th><th scope="col">Создан</th><th scope="col">Тариф</th><th scope="col">Связь</th></tr></thead>
             <tbody id="orders"></tbody>
           </table>
         </div>
@@ -120,11 +120,32 @@
         <p id="drivers-empty" class="empty" hidden>Водители не найдены.</p>
       </section>
 
+      <section id="vehicle-panel" class="panel full" aria-labelledby="vehicle-title" hidden>
+        <div class="panel-head"><h2 id="vehicle-title">Автомобиль</h2></div>
+        <form id="vehicle-form" class="phone-form">
+          <label>Марка <input id="vehicle-make" maxlength="48" required autocomplete="off"></label>
+          <label>Модель <input id="vehicle-model" maxlength="48" required autocomplete="off"></label>
+          <label>Цвет <input id="vehicle-color" maxlength="32" required autocomplete="off"></label>
+          <label>Госномер <input id="vehicle-plate" maxlength="16" required autocomplete="off"></label>
+          <label>Телефон водителя для поездки
+            <input id="vehicle-phone" type="tel" maxlength="32" autocomplete="off">
+          </label>
+          <button id="save-vehicle" class="button primary" type="submit">Сохранить</button>
+          <button id="close-vehicle" class="button secondary" type="button">Закрыть</button>
+        </form>
+      </section>
+
       <section id="phone-panel" class="panel full" aria-labelledby="phone-title" hidden>
         <div class="panel-head"><h2 id="phone-title">Заказ по телефону</h2></div>
         <form id="phone-form" class="phone-form">
-          <label>UUID зарегистрированного тестового пассажира
+          <label id="phone-guest-choice" hidden>
+            <input id="phone-guest" type="checkbox"> Пассажир без аккаунта
+          </label>
+          <label id="phone-passenger-label">UUID зарегистрированного тестового пассажира
             <input id="phone-passenger" type="text" maxlength="36" required autocomplete="off" spellcheck="false">
+          </label>
+          <label id="phone-guest-label" hidden>Телефон пассажира для обратного звонка
+            <input id="phone-guest-number" type="tel" maxlength="32" autocomplete="off" disabled>
           </label>
           <div class="phone-points">
             <fieldset>

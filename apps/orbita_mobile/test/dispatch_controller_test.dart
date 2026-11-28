@@ -12,6 +12,7 @@ import 'package:orbita_mobile/src/ui/theme.dart';
 import 'package:orbita_mobile/src/maps/address_models.dart';
 import 'package:orbita_mobile/src/orders/dispatch_controller.dart';
 import 'package:orbita_mobile/src/orders/order_models.dart';
+import 'package:orbita_mobile/src/orders/trip_people.dart';
 import 'package:orbita_mobile/src/services/session_store.dart';
 
 import 'maps_test_fakes.dart';
@@ -88,6 +89,48 @@ Future<void> settle() async {
 }
 
 void main() {
+  test('guest trips have a fare and no passenger account', () {
+    final order =
+        trip({
+            'request_id': passenger,
+            'pickup': {'address': 'Откуда', 'latitude': 55, 'longitude': 82},
+            'destination': {'address': 'Куда', 'latitude': 56, 'longitude': 82},
+          }, status: 'accepted')
+          ..['passenger_id'] = null
+          ..['fare_kopecks'] = 12345;
+    final state = DispatchState(
+      envelope(order: order, isDriver: true),
+      driver,
+      true,
+    );
+    expect(state.trip!.passengerId, isNull);
+    expect(state.trip!.fareLabel, 'Тариф: 123,45 ₽');
+    expect(
+      () => DispatchState(envelope(order: order), passenger, false),
+      throwsFormatException,
+    );
+  });
+
+  test('trip contact accepts only a dialable number for the current trip', () {
+    final data = {
+      'order_id': 'trip',
+      'display_name': 'Водитель',
+      'phone': '+79000000001',
+    };
+    expect(TripPeer.parse(data, orderId: 'trip').phone, '+79000000001');
+    expect(
+      TripPeer.parse({
+        ...data,
+        'phone': '+79000000001;ext=2',
+      }, orderId: 'trip').phone,
+      isNull,
+    );
+    expect(
+      () => TripPeer.parse(data, orderId: 'another'),
+      throwsFormatException,
+    );
+  });
+
   test('double tap sends once and writes intent before network', () async {
     final api = FakeApi();
     final c = DispatchController(api: api, userId: passenger, driver: false);

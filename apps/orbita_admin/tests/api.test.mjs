@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdminApiError, createAdminApi, validPublishableKey } from '../dist/api.mjs';
+import { AdminApiError, createAdminApi, normalizePhone, validPublishableKey } from '../dist/api.mjs';
 
 const project = 'https://fjqghohhohgvwlmefdmo.supabase.co';
 const key = 'sb_publishable_fixture_0123456789abcdef';
@@ -129,4 +129,41 @@ test('invalid phone inputs stay local and a rejected passenger does not expire t
     return true;
   });
   assert.equal(calls, 1);
+});
+
+test('guest order sends a callback number through the dedicated RPC without a passenger UUID', async () => {
+  const guestPhone = normalizePhone('8 (900) 000-00-01');
+  assert.equal(guestPhone, '+79000000001');
+  assert.equal(normalizePhone('8 (900) 000-00-01 доб. 5'), null);
+  const requests = [];
+  const client = createAdminApi(key, async (url, init) => {
+    requests.push([url, JSON.parse(init.body)]);
+    return Response.json({ order_id: requestId, status: 'created', expires_at: '2026-11-24T08:05:00Z' });
+  });
+  await client.createPhoneOrder(token, { requestId, guestPhone, pickup, destination });
+  await assert.rejects(client.createPhoneOrder(token, { requestId, passengerId, guestPhone, pickup, destination }),
+    { kind: 'invalid-input' });
+  assert.deepEqual(requests, [[project + '/rest/v1/rpc/create_guest_order', {
+    p_request_id: requestId, p_phone: guestPhone, p_pickup: pickup, p_destination: destination,
+  }]]);
+});
+
+test('vehicle save sends the current record as a precondition and canonical phone as contact', async () => {
+  const vehicle = { make: 'Лада', model: 'Гранта', color: 'Серый', plate: 'А123ВС54' };
+  const phone = '+79000000002';
+  const expected = { vehicle: null, phone: null };
+  const client = createAdminApi(key, async (url, init) => {
+    assert.equal(init.headers['Content-Profile'], 'orbita_admin_api');
+    const payload = JSON.parse(init.body);
+    if (url === project + '/rest/v1/rpc/read_vehicle') {
+      assert.deepEqual(payload, { p_driver: driverId });
+      return Response.json(expected);
+    }
+    assert.equal(url, project + '/rest/v1/rpc/save_vehicle');
+    assert.deepEqual(payload, { p_driver: driverId, p_expected: expected, p_vehicle: vehicle, p_phone: phone });
+    return Response.json({ vehicle, phone });
+  });
+  const current = await client.readVehicle(token, driverId);
+  assert.deepEqual(await client.saveVehicle(token, { driverId, expected: current, vehicle, phone }),
+    { vehicle, phone });
 });

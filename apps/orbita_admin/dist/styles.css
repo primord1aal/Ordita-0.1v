@@ -140,6 +140,9 @@ input + label { margin-top: .35rem; }
 .phone-form .button { justify-self: start; }
 .phone-form .status { margin: 0; }
 .table-action { white-space: nowrap; }
+.table-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.phone-form #phone-guest-choice { display: flex; align-items: center; }
+.phone-form #phone-guest { width: auto; min-height: 0; }
 .panel-head {
   display: flex;
   flex-wrap: wrap;

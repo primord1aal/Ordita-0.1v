@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../ui/components.dart';
 import '../maps/route_preview.dart';
@@ -121,6 +122,7 @@ class _PassengerTrip extends StatelessWidget {
             key: const Key('route-summary'),
             style: theme.textTheme.bodyMedium?.copyWith(color: palette.muted),
           ),
+        if (trip.fareLabel case final fare?) Text(fare),
         if (trip.driverId != null) ...[
           const SizedBox(height: 10),
           _TripPeerCard(
@@ -358,6 +360,7 @@ class _DriverOffer extends StatelessWidget {
           OrderAddressLine(address: trip.pickup.address, pickup: true),
           const SizedBox(height: 6),
           OrderAddressLine(address: trip.destination.address),
+          if (trip.fareLabel case final fare?) Text(fare),
         ],
       ),
     );
@@ -442,6 +445,7 @@ class _DriverJourney extends StatelessWidget {
           toPickup ? trip.pickup.address : trip.destination.address,
           style: theme.textTheme.titleMedium,
         ),
+        if (trip.fareLabel case final fare?) Text(fare),
         const SizedBox(height: 8),
         _TripPeerCard(
           key: ValueKey((trip.id, trip.passengerId)),
@@ -511,6 +515,24 @@ class _TripPeerCardState extends State<_TripPeerCard> {
         .then((value) => TripPeer.parse(value, orderId: id));
   }
 
+  Future<void> _dial(String phone) async {
+    if (!widget.controller.canAct) return;
+    try {
+      if (await launchUrl(
+        Uri(scheme: 'tel', path: phone),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } catch (_) {
+      // Devices without a phone handler may throw instead of returning false.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('Не удалось открыть приложение телефона.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<TripPeer?>(
     future: _peer,
@@ -527,6 +549,7 @@ class _TripPeerCardState extends State<_TripPeerCard> {
       final theme = Theme.of(context);
       final palette = OrbitaPalette.of(context);
       final vehicle = peer?.vehicle;
+      final phone = peer?.phone;
       return DecoratedBox(
         decoration: BoxDecoration(
           color: palette.surfaceVariant,
@@ -562,6 +585,15 @@ class _TripPeerCardState extends State<_TripPeerCard> {
                         vehicle.plate,
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: palette.accent,
+                        ),
+                      ),
+                    if (phone != null)
+                      TextButton(
+                        onPressed: widget.controller.canAct
+                            ? () => _dial(phone)
+                            : null,
+                        child: Text(
+                          driver ? 'Позвонить пассажиру' : 'Позвонить водителю',
                         ),
                       ),
                   ],

@@ -1,4 +1,4 @@
-import { AdminApiError, createAdminApi } from './api.mjs';
+import { AdminApiError, createAdminApi, normalizePhone } from './api.mjs';
 
 const element = id => document.getElementById(id);
 const panels = {
@@ -26,6 +26,8 @@ const reasons = { passenger: 'Отменил пассажир', search_timeout: 
 const timeFormat = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Asia/Novosibirsk', dateStyle: 'short', timeStyle: 'short',
 });
+const fareFormat = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
+const vehicleFields = ['make', 'model', 'color', 'plate'];
 const status = element('status');
 const signIn = element('sign-in');
 const signInView = element('sign-in-view');
@@ -36,6 +38,8 @@ const filters = element('filters');
 const phoneForm = element('phone-form');
 const phoneSubmit = element('create-phone');
 const phoneResult = element('phone-result');
+const guestChoice = element('phone-guest');
+const vehicleForm = element('vehicle-form');
 
 let api;
 let token = null;
@@ -43,6 +47,7 @@ let request = null;
 let visibleBoard = null;
 let phoneIntent = null;
 let restrictionIntent = null;
+let vehicleEdit = null;
 
 function message(text, error = false) {
   status.textContent = text;
@@ -109,6 +114,19 @@ function driverAction(driver) {
   return button;
 }
 
+function driverActions(driver) {
+  const actions = textNode('div', '', 'table-actions');
+  actions.append(driverAction(driver));
+  if (visibleBoard?.snapshot.admin_mvp_enabled === true) {
+    const edit = textNode('button', 'Автомобиль', 'button secondary table-action');
+    edit.type = 'button';
+    edit.dataset.vehicleDriver = driver.driver_id;
+    edit.addEventListener('click', () => openVehicle(driver));
+    actions.append(edit);
+  }
+  return actions;
+}
+
 function renderOperations(operations, query) {
   const available = operations !== null;
   const phoneAvailable = operations?.phone_orders_enabled === true;
@@ -121,7 +139,7 @@ function renderOperations(operations, query) {
     ? 'Телефонные заказы пока недоступны.'
     : 'Управление водителями, журнал и телефонные заказы пока недоступны.';
 
-  const focusedDriver = document.activeElement?.dataset?.driverId;
+  const focusedAction = document.activeElement?.dataset;
   const drivers = (operations?.drivers ?? [])
     .filter(driver => matches(query, driver.driver_id, driver.display_name, driver.active_order_id))
     .map(driver => row(
@@ -129,21 +147,35 @@ function renderOperations(operations, query) {
       driver.online ? 'На линии' : 'Вне линии',
       identifier(driver.active_order_id),
       mark(driver.restricted ? 'Ограничены' : 'Разрешены', driver.restricted),
-      driverAction(driver),
+      driverActions(driver),
     ));
   setRows('drivers', drivers, operations?.truncated.drivers, !!query);
-  if (focusedDriver) {
+  if (focusedAction?.driverId || focusedAction?.vehicleDriver) {
     Array.from(panels.drivers.body.querySelectorAll('button'))
-      .find(button => button.dataset.driverId === focusedDriver)?.focus({ preventScroll: true });
+      .find(button => focusedAction.driverId ? button.dataset.driverId === focusedAction.driverId :
+        button.dataset.vehicleDriver === focusedAction.vehicleDriver)?.focus({ preventScroll: true });
   }
 
   const audit = (operations?.audit ?? []).map(event => row(
     time(event.created_at),
-    event.action === 'phone_order' ? 'Создан телефонный заказ' :
+    event.action === 'vehicle_updated' ? 'Обновлён автомобиль водителя' :
+      ['phone_order', 'guest_phone_order'].includes(event.action) ? 'Создан телефонный заказ' :
       event.details.restricted ? 'Предложения ограничены' : 'Ограничение снято',
     identifier(event.target_id), identifier(event.actor_id),
   ));
   setRows('audit', audit, operations?.truncated.audit);
+}
+
+function callLinks(order) {
+  const links = textNode('div', '', 'table-actions');
+  for (const [phone, label] of [[order.driver_phone, 'Водителю'], [order.guest_phone, 'Пассажиру']]) {
+    if (!phone) continue;
+    const link = textNode('a', label);
+    link.href = 'tel:' + phone;
+    link.setAttribute('aria-label', 'Позвонить ' + label.toLocaleLowerCase('ru-RU'));
+    links.append(link);
+  }
+  return links.childElementCount ? links : '—';
 }
 
 function renderBoard() {
@@ -160,7 +192,8 @@ function renderBoard() {
     route.append(textNode('small', 'Куда: ' + order.destination_address));
     const overdue = order.status === 'created' && Date.parse(order.expires_at) <= captured;
     return row(identifier(order.id), route,
-      mark(overdue ? 'Поиск просрочен' : states[order.status], overdue), time(order.created_at));
+      mark(overdue ? 'Поиск просрочен' : states[order.status], overdue), time(order.created_at),
+      order.fare_kopecks == null ? '—' : fareFormat.format(order.fare_kopecks / 100), callLinks(order));
   }), snapshot.truncated.active_orders, filteredOrders);
   setRows('queue', snapshot.queue
     .filter(driver => matches(query, driver.driver_id, driver.display_name, driver.order_id))
@@ -191,7 +224,9 @@ function clearData() {
     panel.count.textContent = '';
   }
   phoneForm.reset();
+  updatePhoneType();
   phoneResult.textContent = '';
+  closeVehicle();
   element('updated-at').textContent = 'Данные ещё не загружены';
 }
 
@@ -215,6 +250,9 @@ function updateControls() {
   signIn.disabled = !api || busy;
   refresh.disabled = busy;
   phoneSubmit.disabled = busy || visibleBoard?.operations?.phone_orders_enabled !== true;
+  element('save-vehicle').disabled = busy || !vehicleEdit;
+  element('phone-guest-choice').hidden = visibleBoard?.snapshot.admin_mvp_enabled !== true;
+  updatePhoneType();
   for (const button of panels.drivers.body.querySelectorAll('button')) {
     button.setAttribute('aria-disabled', String(busy));
   }
@@ -352,6 +390,66 @@ function changeRestriction(driver) {
   );
 }
 
+function closeVehicle() {
+  vehicleEdit = null;
+  vehicleForm.reset();
+  element('vehicle-title').textContent = 'Автомобиль';
+  element('vehicle-panel').hidden = true;
+}
+
+async function openVehicle(driver) {
+  if (!token || request || document.hidden || visibleBoard?.snapshot.admin_mvp_enabled !== true) return;
+  closeVehicle();
+  const current = begin();
+  try {
+    const expected = await api.readVehicle(token, driver.driver_id, current.signal);
+    if (request !== current || document.hidden) return;
+    vehicleEdit = { driverId: driver.driver_id, expected };
+    element('vehicle-title').textContent = 'Автомобиль · ' + (driver.display_name || identifier(driver.driver_id));
+    for (const field of vehicleFields) element('vehicle-' + field).value = expected.vehicle?.[field] ?? '';
+    element('vehicle-phone').value = expected.phone ?? '';
+    element('vehicle-panel').hidden = false;
+    element('vehicle-make').focus();
+  } catch (error) {
+    if (request !== current || document.hidden) return;
+    if (accessError(error)) expireAccess();
+    else message('Данные автомобиля недоступны.', true);
+  } finally {
+    finish(current);
+  }
+}
+
+element('close-vehicle').addEventListener('click', () => {
+  const driverId = vehicleEdit?.driverId;
+  closeVehicle();
+  Array.from(panels.drivers.body.querySelectorAll('button'))
+    .find(button => button.dataset.vehicleDriver === driverId)?.focus();
+});
+
+vehicleForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!vehicleEdit) return;
+  const rawPhone = element('vehicle-phone').value.trim();
+  const phone = normalizePhone(rawPhone);
+  if (rawPhone && !phone) {
+    message('Укажите телефон водителя в формате +7 и десять цифр.', true);
+    return;
+  }
+  const vehicle = Object.fromEntries(vehicleFields.map(field => [field, element('vehicle-' + field).value.trim()]));
+  vehicle.plate = vehicle.plate.toUpperCase();
+  const payload = { ...vehicleEdit, vehicle, phone };
+  void mutate(
+    (accessToken, signal) => api.saveVehicle(accessToken, payload, signal),
+    () => {
+      closeVehicle();
+      message('Данные автомобиля сохранены.');
+    },
+    error => message(error.status === 409 ? 'Данные уже изменились. Откройте автомобиль заново.' :
+      error.kind === 'invalid-input' || error.status === 400 ? 'Проверьте данные автомобиля и телефон.' :
+        'Сервер не подтвердил изменение. Повторите сохранение.', true),
+  );
+});
+
 function phonePoint(prefix) {
   return {
     address: element(prefix + '-address').value.trim().replace(/\s+/gu, ' '),
@@ -360,8 +458,23 @@ function phonePoint(prefix) {
   };
 }
 
+function updatePhoneType() {
+  const guest = visibleBoard?.snapshot.admin_mvp_enabled === true && guestChoice.checked;
+  const passenger = element('phone-passenger');
+  const number = element('phone-guest-number');
+  element('phone-passenger-label').hidden = guest;
+  element('phone-guest-label').hidden = !guest;
+  passenger.required = !guest;
+  passenger.disabled = guest;
+  number.required = guest;
+  number.disabled = !guest;
+  return guest;
+}
+
+guestChoice.addEventListener('change', updatePhoneType);
+
 function describePhoneError(error) {
-  if (error.kind === 'invalid-input') return 'Проверьте UUID пассажира и две разные точки.';
+  if (error.kind === 'invalid-input') return 'Проверьте данные пассажира и две разные точки.';
   if (error.status === 400) return 'Проверьте доступ пассажира и данные заказа.';
   if (error.status === 404) return 'Телефонные заказы пока недоступны.';
   if (error.status === 409) return 'Заказ конфликтует с действующей заявкой. Проверьте список заказов.';
@@ -371,8 +484,11 @@ function describePhoneError(error) {
 phoneForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!token || request || document.hidden || visibleBoard?.operations?.phone_orders_enabled !== true) return;
+  const guest = updatePhoneType();
+  const passenger = guest ? { guestPhone: normalizePhone(element('phone-guest-number').value) } :
+    { passengerId: element('phone-passenger').value.trim().toLowerCase() };
   const value = {
-    passengerId: element('phone-passenger').value.trim().toLowerCase(),
+    ...passenger,
     pickup: phonePoint('pickup'),
     destination: phonePoint('destination'),
   };
@@ -385,6 +501,7 @@ phoneForm.addEventListener('submit', event => {
     order => {
       phoneIntent = null;
       phoneForm.reset();
+      updatePhoneType();
       phoneResult.textContent = 'Заказ ' + order.order_id.slice(0, 8) + ' · ' + states[order.status];
     },
     error => {

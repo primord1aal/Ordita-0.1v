@@ -6,6 +6,15 @@ const HISTORY_STATES = new Set(['completed', 'cancelled']);
 const QUEUE_STATES = new Set(['waiting', 'offered', 'busy', 'updating']);
 const SNAPSHOT_KEYS = ['active_orders', 'history', 'queue'];
 const ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
+const PHONE = /^\+7[0-9]{10}$/u;
+
+export function normalizePhone(value) {
+  if (typeof value !== 'string' || !/^[+0-9 ()-]{1,32}$/u.test(value)) return null;
+  const digits = value.replace(/[ ()-]/gu, '');
+  const phone = digits.startsWith('+') ? digits :
+    (/^[78][0-9]{10}$/u.test(digits) ? '+7' + digits.slice(1) : '+7' + digits);
+  return PHONE.test(phone) ? phone : null;
+}
 
 export class AdminApiError extends Error {
   constructor(kind, status = 0) {
@@ -34,7 +43,10 @@ function timestamp(value) {
 function validActive(row) {
   return row && uuid(row.id) && ACTIVE_STATES.has(row.status) && timestamp(row.created_at) &&
     timestamp(row.expires_at) && (row.driver_id === null || uuid(row.driver_id)) &&
-    boundedText(row.pickup_address, 120) && boundedText(row.destination_address, 120);
+    boundedText(row.pickup_address, 120) && boundedText(row.destination_address, 120) &&
+    (row.fare_kopecks == null || (Number.isSafeInteger(row.fare_kopecks) && row.fare_kopecks > 0)) &&
+    (row.guest_phone == null || validPhone(row.guest_phone)) &&
+    (row.driver_phone == null || validPhone(row.driver_phone));
 }
 
 function validHistory(row) {
@@ -62,7 +74,7 @@ function validAudit(row) {
   return row && uuid(row.actor_id) && uuid(row.request_id) && uuid(row.target_id) &&
     timestamp(row.created_at) && row.details &&
     (row.action === 'driver_restriction' ? typeof row.details.restricted === 'boolean' :
-      row.action === 'phone_order');
+      ['phone_order', 'guest_phone_order', 'vehicle_updated'].includes(row.action));
 }
 
 function validRows(rows, verify) {
@@ -93,6 +105,22 @@ function validPoint(point) {
   return point && boundedText(point.address, 500) && point.address.trim() !== '' &&
     Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90 &&
     Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180;
+}
+
+function validVehicle(vehicle) {
+  return vehicle && boundedText(vehicle.make, 48) && vehicle.make.trim() !== '' &&
+    boundedText(vehicle.model, 48) && vehicle.model.trim() !== '' &&
+    boundedText(vehicle.color, 32) && vehicle.color.trim() !== '' &&
+    typeof vehicle.plate === 'string' && /^[A-ZА-Я0-9 -]{4,16}$/u.test(vehicle.plate);
+}
+
+function validVehicleRecord(record) {
+  return record && (record.vehicle === null || validVehicle(record.vehicle)) &&
+    (record.phone === null || validPhone(record.phone));
+}
+
+function validPhone(phone) {
+  return typeof phone === 'string' && PHONE.test(phone);
 }
 
 async function readJson(response) {
@@ -200,18 +228,38 @@ export function createAdminApi(publishableKey, fetcher = globalThis.fetch) {
       }
       return result;
     },
-    async createPhoneOrder(token, { requestId, passengerId, pickup, destination }, signal) {
-      if (!uuid(requestId) || !uuid(passengerId) || !validPoint(pickup) || !validPoint(destination) ||
+    async createPhoneOrder(token, { requestId, passengerId, guestPhone, pickup, destination }, signal) {
+      if (!uuid(requestId) || (guestPhone === undefined ? !uuid(passengerId) :
+        (passengerId !== undefined || !validPhone(guestPhone))) ||
+          !validPoint(pickup) || !validPoint(destination) ||
           (pickup.latitude === destination.latitude && pickup.longitude === destination.longitude)) {
         throw new AdminApiError('invalid-input');
       }
-      const result = await rpc('create_phone_order', {
-        p_request_id: requestId, p_passenger_id: passengerId, p_pickup: pickup, p_destination: destination,
+      const guest = guestPhone !== undefined;
+      const result = await rpc(guest ? 'create_guest_order' : 'create_phone_order', {
+        ...(guest ? { p_phone: guestPhone } : { p_passenger_id: passengerId }),
+        p_request_id: requestId, p_pickup: pickup, p_destination: destination,
       }, token, signal);
       if (!uuid(result?.order_id) || !timestamp(result.expires_at) ||
           (!ACTIVE_STATES.has(result.status) && !HISTORY_STATES.has(result.status))) {
         throw new AdminApiError('invalid-response');
       }
+      return result;
+    },
+    async readVehicle(token, driverId, signal) {
+      if (!uuid(driverId)) throw new AdminApiError('invalid-input');
+      const result = await rpc('read_vehicle', { p_driver: driverId }, token, signal);
+      if (!validVehicleRecord(result)) throw new AdminApiError('invalid-response');
+      return result;
+    },
+    async saveVehicle(token, { driverId, expected, vehicle, phone }, signal) {
+      if (!uuid(driverId) || !validVehicleRecord(expected) || !validVehicleRecord({ vehicle, phone })) {
+        throw new AdminApiError('invalid-input');
+      }
+      const result = await rpc('save_vehicle', {
+        p_driver: driverId, p_expected: expected, p_vehicle: vehicle, p_phone: phone,
+      }, token, signal);
+      if (!validVehicleRecord(result)) throw new AdminApiError('invalid-response');
       return result;
     },
     async signOut(token) {

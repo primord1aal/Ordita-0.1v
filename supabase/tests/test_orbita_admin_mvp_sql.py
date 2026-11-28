@@ -1,0 +1,145 @@
+"""Guest dispatch, contact visibility, vehicle edits, and stored fares on local PostgreSQL."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import unittest
+import uuid
+
+try:
+    from . import test_orbita_admin_phone_orders_sql as phone
+except ImportError:
+    import test_orbita_admin_phone_orders_sql as phone
+
+base = phone.base
+GUEST = '+79000000001'
+DRIVER = '+79000000002'
+VEHICLE = {'make': 'Тест', 'model': 'Модель', 'color': 'Серый', 'plate': 'A 123 BB'}
+
+
+class AdminMvpTests(unittest.TestCase):
+    records = []
+    for method in ('setUpClass', 'stop_server', 'sql', 'owner', 'tearDown', 'admin',
+                   'action_sql', 'action', 'client_raw', 'expire', 'statement',
+                   'rpc', 'online', 'offer', 'respond'):
+        locals()[method] = phone.AdminPhoneOrderTests.__dict__[method]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stop_server()
+
+    def setUp(self):
+        phone.dispatch.DispatchSQLTests.setUp(self)
+        for name in ('20261120173504_managed_maps.sql', 'orbita_trip_history.sql',
+                     'orbita_trip_location.sql', 'orbita_trip_people.sql'):
+            self.apply_file(phone.PROPOSALS / name)
+        service_plan = base.ROOT / 'tools/services_migration/lock.json'
+        for source in json.loads(service_plan.read_text())['sources']:
+            self.apply_file(base.ROOT / source['path'])
+        self.apply_file(phone.PROPOSALS / 'orbita_admin_mvp.sql')
+
+    def apply_file(self, path):
+        self.admin('begin;\n' + path.read_text() + '\ncommit;')
+
+    def call(self, sql, actor=base.A, role='authenticated', error=None):
+        result, rows = self.client_raw(sql, uid=actor, role=role)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+            return None
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return rows[-1]
+
+    def guest_sql(self, request, number=GUEST, destination=base.DESTINATION):
+        return (
+            f"select orbita_admin_api.create_guest_order('{request}', '{number}', "
+            f"{base.point_sql(base.PICKUP)}, {base.point_sql(destination)});"
+        )
+
+    def save_vehicle(self, expected, vehicle=VEHICLE, actor=base.A, error=None):
+        return self.call(
+            f"select orbita_admin_api.save_vehicle('{base.D}', {base.point_sql(expected)}, "
+            f"{base.point_sql(vehicle)}, '{DRIVER}');", actor=actor, error=error,
+        )
+
+    def test_guest_enters_driver_queue_and_contact_is_limited_to_active_assignee(self):
+        self.online()
+        created = self.call(self.guest_sql(uuid.uuid4()))
+        order_id = created['order_id']
+        self.assertEqual(self.admin(f"select expires_at-created_at from public.orbita_orders where id='{order_id}';"),
+                         '00:05:00')
+        self.assertEqual(self.admin('select count(*) from auth.users;'), str(len(base.USERS)))
+        self.assertIsNone(self.rpc('passenger_poll')['order'])
+        snapshot = self.call('select orbita_admin_api.snapshot();')
+        self.assertEqual(snapshot['active_orders'][0]['guest_phone'], GUEST)
+        driver = self.rpc('driver_poll', uid=base.D)
+        self.assertIsNone(driver['order']['passenger_id'])
+        self.assertNotIn(GUEST, json.dumps(driver))
+        peer_sql = f"select public.orbita_trip_peer('{order_id}');"
+        self.call(peer_sql, actor=base.D, error='ORB_DISPATCH_NOT_FOUND')
+        self.respond(driver['offer']['id'])
+        self.assertEqual(self.call(peer_sql, actor=base.D)['phone'], GUEST)
+        self.call(peer_sql, actor=base.N, error='ORB_DISPATCH_NOT_FOUND')
+        self.call(peer_sql, actor=base.B, error='ORB_DISPATCH_NOT_FOUND')
+        self.call('select * from orbita_admin_private.guest_contacts;', actor=base.D,
+                  error='permission denied')
+        for status in ('to_pickup', 'arrived', 'riding', 'completed'):
+            self.rpc('advance', {'order_id': order_id, 'status': status}, uid=base.D)
+        self.call(peer_sql, actor=base.D, error='ORB_DISPATCH_NOT_FOUND')
+        self.assertNotIn(GUEST, json.dumps(self.call('select orbita_admin_api.snapshot();')))
+        self.assertNotIn(GUEST, json.dumps(self.call('select orbita_admin_api.operations();')))
+
+    def test_guest_retry_race_and_registered_order_contract(self):
+        request = uuid.uuid4()
+        statement = self.guest_sql(request)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(self.call, (statement, statement))
+        self.assertEqual(first, second)
+        self.call(self.guest_sql(request, number=DRIVER), error='ORB_ORDER_IDEMPOTENCY_CONFLICT')
+        self.call(self.guest_sql(uuid.uuid4()), error='ORB_ORDER_ACTIVE_EXISTS')
+        self.call(self.guest_sql(uuid.uuid4(), number=DRIVER), actor=base.D, error='ORB_ADMIN_FORBIDDEN')
+        self.call(self.guest_sql(uuid.uuid4(), number=DRIVER), role='anon', error='permission denied')
+        self.call(self.guest_sql(uuid.uuid4(), number='79000000002'), error='ORB_ORDER_INVALID_REQUEST')
+        registered = (f"select orbita_admin_api.create_phone_order('{base.B}', '%s', "
+                      f"{base.point_sql(base.PICKUP)}, {base.point_sql(base.DESTINATION)});")
+        self.call(registered % request, error='ORB_ORDER_IDEMPOTENCY_CONFLICT')
+        second_id = self.call(registered % uuid.uuid4())['order_id']
+        self.assertNotEqual(first['order_id'], second_id)
+        self.assertEqual(self.rpc('passenger_poll')['order']['id'], second_id)
+        self.assertEqual(self.admin('select count(*) from orbita_admin_private.operation_audit;'), '2')
+
+    def test_vehicle_edits_compare_expected_and_driver_phone_requires_active_passenger(self):
+        query = f"select orbita_admin_api.read_vehicle('{base.D}');"
+        expected = self.call(query)
+        self.assertEqual(expected, {'vehicle': None, 'phone': None})
+        self.call(query, actor=base.B, error='ORB_ADMIN_FORBIDDEN')
+        self.save_vehicle(expected, actor=base.D, error='ORB_ADMIN_FORBIDDEN')
+        saved = self.save_vehicle(expected)
+        self.assertEqual(saved, {'vehicle': VEHICLE, 'phone': DRIVER})
+        self.assertEqual(self.save_vehicle(expected), saved)
+        self.save_vehicle(expected, {**VEHICLE, 'color': 'Синий'}, error='ORB_ADMIN_VEHICLE_CHANGED')
+        self.assertEqual(self.admin('select count(*) from orbita_admin_private.operation_audit;'), '1')
+        self.assertNotIn(DRIVER, json.dumps(self.call('select orbita_admin_api.operations();')))
+        self.online()
+        order_id = self.rpc('create', {'request_id': str(uuid.uuid4()), 'pickup': base.PICKUP,
+                                       'destination': base.DESTINATION})['order']['id']
+        peer_sql = f"select public.orbita_trip_peer('{order_id}');"
+        self.call(peer_sql, actor=base.B, error='ORB_DISPATCH_NOT_FOUND')
+        self.respond(self.offer())
+        self.assertEqual(self.call(peer_sql, actor=base.B)['phone'], DRIVER)
+        self.assertNotIn('phone', self.call(peer_sql, actor=base.D))
+        self.call(peer_sql, actor=base.M, error='ORB_DISPATCH_NOT_FOUND')
+        self.assertEqual(self.call('select orbita_admin_api.snapshot();')['active_orders'][0]['driver_phone'],
+                         DRIVER)
+
+    def test_flat_fare_captures_only_new_orders_in_each_channel(self):
+        unpriced = self.call(self.guest_sql(uuid.uuid4()))['order_id']
+        self.admin('insert into orbita_admin_private.flat_fare (amount_kopecks) values (12345);')
+        registered = self.rpc('create', {'request_id': str(uuid.uuid4()), 'pickup': base.PICKUP,
+                                        'destination': base.DESTINATION})['order']
+        self.assertEqual(registered['fare_kopecks'], 12345)
+        self.admin('update orbita_admin_private.flat_fare set amount_kopecks=23456;')
+        priced = self.call(self.guest_sql(uuid.uuid4(), number=DRIVER))['order_id']
+        snapshot = self.call('select orbita_admin_api.snapshot();')
+        fares = {order['id']: order['fare_kopecks'] for order in snapshot['active_orders']}
+        self.assertEqual(fares, {unpriced: None, registered['id']: 12345, priced: 23456})
+        self.call('select * from orbita_admin_private.flat_fare;', actor=base.D, error='permission denied')

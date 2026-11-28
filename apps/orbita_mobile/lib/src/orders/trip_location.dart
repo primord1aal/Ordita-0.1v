@@ -102,7 +102,9 @@ class TripLocation extends ChangeNotifier {
           return;
         }
         _apply(point, age);
-        await api.exchangeTripLocation(order, fix: fix);
+        if (dispatch.state?.trip?.passengerId != null) {
+          await api.exchangeTripLocation(order, fix: fix);
+        }
       } else {
         final result = await api.exchangeTripLocation(order);
         if (!_current(revision)) return;
