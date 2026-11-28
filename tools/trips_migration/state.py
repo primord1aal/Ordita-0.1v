@@ -12,25 +12,23 @@ from tools.orders_migration.host_rls import metadata_sql, validate as validate_h
 
 from .policy import CLOUD, LOCK, SCHEMAS, history, require
 
-APP = ('public', 'orbita_mobile_private', *SCHEMAS)
+def scope_sql(schemas=SCHEMAS):
+    return catalog_sql(extra_schemas=schemas)
 
 
-def scope_sql():
-    return catalog_sql(extra_schemas=SCHEMAS)
-
-
-def application_sql():
+def application_sql(schemas=SCHEMAS):
+    app = ('public', 'orbita_mobile_private', *schemas)
     # Host event-trigger metadata is verified separately. The two existing
     # namespace ACLs are preserved from the live baseline, including provider grants.
     return f"""select jsonb_build_object(
       'schemas',(select coalesce(jsonb_agg(s order by (s->>0) collate "C"),'[]')
-        from jsonb_array_elements(d->'schemas') s where s->>0 in ({quoted(SCHEMAS)})),
+        from jsonb_array_elements(d->'schemas') s where s->>0 in ({quoted(schemas)})),
       'relations',(select coalesce(jsonb_agg(r order by (r->>0) collate "C",(r->>1) collate "C"),'[]')
-        from jsonb_array_elements(d->'relations') r where r->>0 in ({quoted(APP)})),
+        from jsonb_array_elements(d->'relations') r where r->>0 in ({quoted(app)})),
       'functions',(select coalesce(jsonb_agg(f order by (f->>0) collate "C",(f->>1) collate "C",(f->>2) collate "C"),'[]')
-        from jsonb_array_elements(d->'functions') f where f->>0 in ({quoted(APP)})
+        from jsonb_array_elements(d->'functions') f where f->>0 in ({quoted(app)})
         and not (f->>0='public' and f->>1='rls_auto_enable' and f->>2='')))
-      from ({scope_sql()}) as snapshot(d)"""
+      from ({scope_sql(schemas)}) as snapshot(d)"""
 
 
 def map_rows_sql():
@@ -90,6 +88,10 @@ def validate_before(doc):
     require(doc['protected_catalog'] == orders_reference('auth'), 'Protected Auth catalogue differs.')
     require(doc['application'] == reference('before'), 'Post-Maps catalogue differs.')
     require(doc['client_safe'] is True and doc['dependency_ok'] is True, 'Unsafe client roles or missing Auth contract.')
+    validate_history_table(doc)
+
+
+def validate_history_table(doc):
     table = [row for row in doc['catalog']['relations'] if row[0] == 'supabase_migrations']
     require(len(table) == 1 and table[0][1] == 'schema_migrations' and table[0][3] == 'postgres'
             and [[column[0], column[1]] for column in table[0][7]] == [

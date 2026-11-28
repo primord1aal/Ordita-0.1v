@@ -43,6 +43,7 @@ class PreviewPhase(Enum):
     RESTORED_STATE_HASH = auto()
     REHEARSE_MAPS = auto()
     REHEARSE_TRIPS = auto()
+    REHEARSE_SERVICES = auto()
     CHECK_REHEARSAL = auto()
     RECHECK_SOURCE = auto()
     WRITE_RECEIPT = auto()
