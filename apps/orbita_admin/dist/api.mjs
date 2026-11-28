@@ -74,7 +74,7 @@ function validAudit(row) {
   return row && uuid(row.actor_id) && uuid(row.request_id) && uuid(row.target_id) &&
     timestamp(row.created_at) && row.details &&
     (row.action === 'driver_restriction' ? typeof row.details.restricted === 'boolean' :
-      ['phone_order', 'guest_phone_order', 'vehicle_updated'].includes(row.action));
+      ['phone_order', 'guest_phone_order', 'vehicle_updated', 'tariffs_updated'].includes(row.action));
 }
 
 function validRows(rows, verify) {
@@ -83,6 +83,7 @@ function validRows(rows, verify) {
 
 function checkedSnapshot(data) {
   if (!data || data.contract_version !== 1 || !timestamp(data.captured_at) ||
+      (data.tariffs !== undefined && !validTariffs(data.tariffs)) ||
       !validRows(data.active_orders, validActive) || !validRows(data.history, validHistory) ||
       !validRows(data.queue, validQueue) || !data.truncated ||
       !SNAPSHOT_KEYS.every(key => typeof data.truncated[key] === 'boolean')) {
@@ -121,6 +122,17 @@ function validVehicleRecord(record) {
 
 function validPhone(phone) {
   return typeof phone === 'string' && PHONE.test(phone);
+}
+
+function validTariffs(value) {
+  const amount = (number, maximum) => Number.isInteger(number) && number > 0 && number <= maximum;
+  return value && Number.isInteger(value.revision) && value.revision >= 0 &&
+    (value.outside_kopecks_per_km === null || amount(value.outside_kopecks_per_km, 1000000)) &&
+    Array.isArray(value.zones) && value.zones.length <= 20 && value.zones.every(zone =>
+      zone && boundedText(zone.name, 80) && zone.name.trim() !== '' && amount(zone.price_kopecks, 10000000) &&
+      [zone.south, zone.north, zone.west, zone.east].every(Number.isFinite) &&
+      zone.south >= -90 && zone.south < zone.north && zone.north <= 90 &&
+      zone.west >= -180 && zone.west < zone.east && zone.east <= 180);
 }
 
 async function readJson(response) {
@@ -191,6 +203,10 @@ export function createAdminApi(publishableKey, fetcher = globalThis.fetch) {
       throw new AdminApiError('connection');
     }
     if (!response.ok) {
+      if (response.status === 400 && /\/rpc\/create_(?:guest|phone)_order$/u.test(path)) {
+        const error = await readJson(response).catch(() => null);
+        if (error?.message === 'ORB_FARE_ROUTE_REQUIRED') throw new AdminApiError('fare-route-required');
+      }
       void response.body?.cancel().catch(() => {});
       throw new AdminApiError('request', response.status);
     }
@@ -236,14 +252,45 @@ export function createAdminApi(publishableKey, fetcher = globalThis.fetch) {
         throw new AdminApiError('invalid-input');
       }
       const guest = guestPhone !== undefined;
-      const result = await rpc(guest ? 'create_guest_order' : 'create_phone_order', {
+      const params = {
         ...(guest ? { p_phone: guestPhone } : { p_passenger_id: passengerId }),
         p_request_id: requestId, p_pickup: pickup, p_destination: destination,
-      }, token, signal);
+      };
+      const submit = () => rpc(guest ? 'create_guest_order' : 'create_phone_order', params, token, signal);
+      let result;
+      try {
+        result = await submit();
+      } catch (error) {
+        if (error.kind !== 'fare-route-required') throw error;
+        const waypoints = [pickup, destination].map(point => point.latitude + ',' + point.longitude).join('|');
+        const query = new URLSearchParams({ path: '/v1/routing', waypoints });
+        try {
+          const deadline = AbortSignal.timeout(22_000);
+          const response = await fetcher(PROJECT + '/functions/v1/orbita-maps?' + query, {
+            headers: { Authorization: 'Bearer ' + token, apikey: publishableKey },
+            redirect: 'error', cache: 'no-store', credentials: 'omit',
+            signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+          });
+          void response.body?.cancel().catch(() => {});
+          if (!response.ok) throw new AdminApiError('fare-route');
+        } catch {
+          throw new AdminApiError('fare-route');
+        }
+        result = await submit();
+      }
       if (!uuid(result?.order_id) || !timestamp(result.expires_at) ||
           (!ACTIVE_STATES.has(result.status) && !HISTORY_STATES.has(result.status))) {
         throw new AdminApiError('invalid-response');
       }
+      return result;
+    },
+    async saveTariffs(token, tariffs, signal) {
+      if (!validTariffs(tariffs)) throw new AdminApiError('invalid-input');
+      const result = await rpc('save_tariffs', {
+        p_revision: tariffs.revision, p_zones: tariffs.zones,
+        p_outside_kopecks_per_km: tariffs.outside_kopecks_per_km,
+      }, token, signal);
+      if (!validTariffs(result)) throw new AdminApiError('invalid-response');
       return result;
     },
     async readVehicle(token, driverId, signal) {

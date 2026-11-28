@@ -138,11 +138,14 @@ class DispatchController extends ChangeNotifier {
   }
 
   String? message;
+  bool _needsFareRoute = false;
+  bool get needsFareRoute => _needsFareRoute;
   DispatchState? state;
   Map<String, Object?>? pending;
   bool get enabled => _enabled;
   bool get hasCurrentSnapshot => _enabled && _snapshotGeneration == _generation;
-  bool get canAct => !busy && hasCurrentSnapshot && message == null;
+  bool get canAct =>
+      !busy && hasCurrentSnapshot && (message == null || needsFareRoute);
   bool get hasActiveTrip => state?.trip?.active ?? false;
   Duration timeUntil(DateTime deadline) => Duration(
     milliseconds: max(
@@ -235,6 +238,7 @@ class DispatchController extends ChangeNotifier {
         'destination': command.destination.toJson(),
       }, saveIntent: true);
     } on OrderFailure catch (error) {
+      _needsFareRoute = false;
       message = error.message;
       notifyListeners();
     }
@@ -332,12 +336,14 @@ class DispatchController extends ChangeNotifier {
         ..reset()
         ..start();
       message = null;
+      _needsFareRoute = false;
     } catch (error) {
       if (generation == _generation && _enabled) {
         if (action == 'create' &&
             error is OrderFailure &&
             {
               OrderFailureKind.invalidRequest,
+              OrderFailureKind.fareRouteRequired,
               OrderFailureKind.activeOrderExists,
               OrderFailureKind.creationForbidden,
             }.contains(error.kind)) {
@@ -347,6 +353,9 @@ class DispatchController extends ChangeNotifier {
           } catch (_) {}
         }
         if (generation != _generation || !_enabled) return;
+        _needsFareRoute =
+            error is OrderFailure &&
+            error.kind == OrderFailureKind.fareRouteRequired;
         message = error is OrderFailure
             ? error.message
             : 'Нет подтверждения сервера. Проверяем связь…';

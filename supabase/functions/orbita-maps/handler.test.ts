@@ -189,3 +189,31 @@ test('only the complete PNG signature and header are served as a tile',async()=>
   assert.equal(reply.headers.get('content-type'), 'image/png');
   assert.deepEqual(new Uint8Array(await reply.arrayBuffer()), image);
 });
+
+test('the routing gateway records only provider evidence with service authorization', async () => {
+  const coordinates = [[82.43, 55], [82.44, 55.01]];
+  const route = {type: 'FeatureCollection', features: [{
+    type: 'Feature', properties: {distance: 1500}, geometry: {type: 'LineString', coordinates},
+  }]};
+  const routed = request('/v1/routing', {waypoints: '55,82.43|55.01,82.44'});
+  const calls: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    calls.push(path);
+    if (path === '/auth/v1/user') return Response.json({id:'synthetic-user'});
+    if (path === '/rest/v1/rpc/orbita_map_budget') return Response.json(true);
+    if (path === '/v1/routing') return Response.json(route);
+    assert.equal(path, '/rest/v1/rpc/orbita_record_fare_route');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + serviceKey);
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      p_actor: 'synthetic-user', p_waypoints: [55, 82.43, 55.01, 82.44],
+      p_lines: [coordinates], p_meters: 1500,
+    });
+    return new Response(null, {status: 204});
+  };
+  const response = await handler(routed);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('access-control-allow-origin'), '*');
+  assert.deepEqual(await response.json(), route);
+  assert.equal(calls.at(-1), '/rest/v1/rpc/orbita_record_fare_route');
+});

@@ -2,6 +2,7 @@ import '../maps/address_models.dart';
 
 enum OrderFailureKind {
   invalidRequest,
+  fareRouteRequired,
   invalidResponse,
   sessionRequired,
   creationForbidden,
@@ -21,6 +22,7 @@ class OrderFailure implements Exception {
     switch (message) {
       'PGRST202' || '42883' => OrderFailureKind.serverNotReady,
       'ORB_ORDER_INVALID_REQUEST' => OrderFailureKind.invalidRequest,
+      'ORB_FARE_ROUTE_REQUIRED' => OrderFailureKind.fareRouteRequired,
       'ORB_ORDER_SESSION_REQUIRED' => OrderFailureKind.sessionRequired,
       'ORB_DISPATCH_FORBIDDEN' ||
       'ORB_ORDER_CREATE_FORBIDDEN' => OrderFailureKind.creationForbidden,
@@ -37,6 +39,8 @@ class OrderFailure implements Exception {
 
   String get message => switch (kind) {
     OrderFailureKind.invalidRequest => 'Проверьте адреса заказа.',
+    OrderFailureKind.fareRouteRequired =>
+      'Для расчёта тарифа нужен свежий маршрут. Дождитесь его и повторите заказ.',
     OrderFailureKind.invalidResponse =>
       'Не удалось проверить ответ сервера о заказе. Обновите данные.',
     OrderFailureKind.sessionRequired => 'Войдите заново, чтобы открыть заказ.',

@@ -601,13 +601,21 @@ class _PassengerScreenState extends State<PassengerScreen> {
                       key: const Key('create-order'),
                       onPressed:
                           dispatch.canAct &&
+                              (!dispatch.needsFareRoute || !_route.busy) &&
                               _controller.enabled &&
                               _controller.pickup.place != null &&
                               _controller.destination.place != null
-                          ? () => dispatch.create(
-                              _controller.pickup.place!,
-                              _controller.destination.place!,
-                            )
+                          ? () async {
+                              await dispatch.create(
+                                _controller.pickup.place!,
+                                _controller.destination.place!,
+                              );
+                              if (mounted &&
+                                  widget.dispatch == dispatch &&
+                                  dispatch.needsFareRoute) {
+                                _route.retry();
+                              }
+                            }
                           : null,
                     ),
                 ] else ...[

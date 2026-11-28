@@ -89,6 +89,31 @@ Future<void> settle() async {
 }
 
 void main() {
+  test(
+    'missing fare route releases the uncommitted order and allows retry',
+    () async {
+      final api = FakeApi();
+      final controller = DispatchController(
+        api: api,
+        userId: passenger,
+        driver: false,
+      )..setEnabled(true);
+      addTearDown(controller.dispose);
+      await settle();
+      api.handler = (action, payload) async {
+        if (action == 'create') {
+          throw OrderFailure.fromServerMessage('ORB_FARE_ROUTE_REQUIRED');
+        }
+        return envelope();
+      };
+      await controller.create(pickup, destination);
+      expect(controller.needsFareRoute, isTrue);
+      expect(controller.canAct, isTrue);
+      expect(controller.pending, isNull);
+      expect(api.store.value, isNull);
+    },
+  );
+
   test('guest trips have a fare and no passenger account', () {
     final order =
         trip({
