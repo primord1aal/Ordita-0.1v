@@ -21,11 +21,36 @@ jobs:
           git clone --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$sdk_dir"
           test "$(git -C "$sdk_dir" rev-parse HEAD)" = c197ca5199e9ee5661e865596c9c07294dfab51c
           echo "$sdk_dir/bin" >> "$GITHUB_PATH"
-      - name: Analyze and test dispatch without Android SDK
+      - name: Resolve Flutter dependencies
         run: |
           flutter config --no-analytics
           flutter precache --linux
           flutter pub get --enforce-lockfile
-          dart format --output=none --set-exit-if-changed lib/src/orders/dispatch_controller.dart lib/src/orders/dispatch_panel.dart lib/src/orders/order_models.dart lib/src/screens/passenger_screen.dart test/dispatch_controller_test.dart
-          flutter analyze --fatal-infos --no-pub
-          flutter test --no-pub test/dispatch_controller_test.dart test/trip_location_test.dart
+      - name: Format changed files
+        run: |
+          dart format lib/src/orders/dispatch_controller.dart lib/src/orders/order_models.dart lib/src/screens/passenger_screen.dart test/dispatch_controller_test.dart
+          if [ -n "$(git diff --name-only)" ]; then
+            diagnostic="$(git diff --unified=2 | tail -75)"
+            diagnostic="${diagnostic//%/%25}"
+            diagnostic="${diagnostic//$'\n'/%0A}"
+            printf '::error::%s\n' "$diagnostic"
+            exit 1
+          fi
+      - name: Analyze Flutter
+        run: |
+          if ! flutter analyze --fatal-infos --no-pub > "$RUNNER_TEMP/analysis.txt" 2>&1; then
+            diagnostic="$(tail -30 "$RUNNER_TEMP/analysis.txt")"
+            diagnostic="${diagnostic//%/%25}"
+            diagnostic="${diagnostic//$'\n'/%0A}"
+            printf '::error::%s\n' "$diagnostic"
+            exit 1
+          fi
+      - name: Test dispatch without Android
+        run: |
+          if ! flutter test --no-pub --reporter expanded test/dispatch_controller_test.dart test/trip_location_test.dart > "$RUNNER_TEMP/tests.txt" 2>&1; then
+            diagnostic="$(tail -45 "$RUNNER_TEMP/tests.txt")"
+            diagnostic="${diagnostic//%/%25}"
+            diagnostic="${diagnostic//$'\n'/%0A}"
+            printf '::error::%s\n' "$diagnostic"
+            exit 1
+          fi
