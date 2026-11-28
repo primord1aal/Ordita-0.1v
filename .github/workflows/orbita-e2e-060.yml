@@ -12,13 +12,37 @@ on:
       - 'supabase/tests/test_dispatch_autonomy_sql.py'
       - '.github/workflows/orbita-e2e-060.yml'
   workflow_dispatch:
+    inputs:
+      verify_signing_only:
+        description: Проверить тестовый ключ без сборки APK
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: orbita-e2e-060-${{ github.ref }}
+  group: ${{ inputs.verify_signing_only && 'orbita-test-signing' || 'orbita-e2e-060' }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  signing-check:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_signing_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Проверить постоянную тестовую подпись
+        working-directory: apps/orbita_mobile
+        env:
+          ORBITA_TEST_KEYSTORE_B64: ${{ secrets.ORBITA_TEST_KEYSTORE_B64 }}
+          ORBITA_TEST_STORE_PASSWORD: ${{ secrets.ORBITA_TEST_STORE_PASSWORD }}
+          ORBITA_TEST_KEY_PASSWORD: ${{ secrets.ORBITA_TEST_KEY_PASSWORD }}
+        run: |
+          signing_file="$RUNNER_TEMP/orbita-test-signing.jks"
+          trap 'rm -f -- "$signing_file"' EXIT
+          bash tool/prepare_test_signing.sh "$signing_file"
   sql:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_signing_only }}
     runs-on: ubuntu-24.04
     container: debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
     timeout-minutes: 10
@@ -57,6 +81,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   android:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_signing_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -139,13 +164,27 @@ jobs:
           test "$SUPABASE_TEST_PROJECT_REF" = fjqghohhohgvwlmefdmo
           dart tool/write_test_config.dart "$RUNNER_TEMP/orbita-060-defines.json"
       - name: Подключённый ARM64 debug APK
-        run: flutter build apk --debug --no-pub --split-per-abi --target-platform android-arm64 --dart-define-from-file="$RUNNER_TEMP/orbita-060-defines.json"
+        env:
+          ORBITA_TEST_KEYSTORE_B64: ${{ secrets.ORBITA_TEST_KEYSTORE_B64 }}
+          ORBITA_TEST_STORE_PASSWORD: ${{ secrets.ORBITA_TEST_STORE_PASSWORD }}
+          ORBITA_TEST_KEY_PASSWORD: ${{ secrets.ORBITA_TEST_KEY_PASSWORD }}
+          ORBITA_RUSTORE_PUSH_PROJECT_ID: ${{ vars.ORBITA_RUSTORE_PUSH_PROJECT_ID }}
+        run: |
+          export ORBITA_TEST_SIGNING_REQUIRED=true
+          export ORBITA_TEST_KEYSTORE_PATH="$RUNNER_TEMP/orbita-test-signing.jks"
+          trap 'rm -f -- "$ORBITA_TEST_KEYSTORE_PATH"' EXIT
+          bash tool/prepare_test_signing.sh "$ORBITA_TEST_KEYSTORE_PATH"
+          unset ORBITA_TEST_KEYSTORE_B64
+          flutter build apk --debug --no-pub --split-per-abi --target-platform android-arm64 --dart-define-from-file="$RUNNER_TEMP/orbita-060-defines.json"
       - name: Установочный пакет
         run: |
           mkdir -p dist
           apk=dist/ORBITA-0.6.3-test.apk
           cp build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > dist/ANDROID-SIGNATURE.txt
+          expected=$(<android/test-signing-cert.sha256)
+          actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }' dist/ANDROID-SIGNATURE.txt)
+          test "$actual" = "$expected"
           (cd dist && sha256sum ORBITA-0.6.3-test.apk > SHA256SUMS.txt)
           {
             printf '# Орбита 0.6.3+15\n\n'
@@ -162,4 +201,4 @@ jobs:
           retention-days: 14
       - name: Удалить временную конфигурацию
         if: always()
-        run: rm -f -- "$RUNNER_TEMP/orbita-060-defines.json"
+        run: rm -f -- "$RUNNER_TEMP/orbita-060-defines.json" "$RUNNER_TEMP/orbita-test-signing.jks"

@@ -12,6 +12,7 @@ require(ruStorePushProjectId.isEmpty() || ruStorePushProjectId.matches(Regex("[A
     "Invalid RuStore Push project ID"
 }
 val ruStorePushEnabled = ruStorePushProjectId.isNotEmpty()
+val requireTestSigning = providers.environmentVariable("ORBITA_TEST_SIGNING_REQUIRED").orNull == "true"
 
 android {
     namespace = "ru.orbita.taxi.dev"
@@ -42,6 +43,22 @@ android {
 
     sourceSets.named("main") {
         java.srcDir(if (ruStorePushEnabled) "src/rustore/kotlin" else "src/noRustore/kotlin")
+    }
+
+    if (requireTestSigning) {
+        fun signingVariable(name: String): String =
+            providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+                ?: error("Missing $name for Orbita test signing")
+
+        signingConfigs.getByName("debug").apply {
+            storeFile = File(signingVariable("ORBITA_TEST_KEYSTORE_PATH")).also {
+                require(it.isAbsolute && it.isFile) { "Orbita test keystore is unavailable" }
+            }
+            storeType = "JKS"
+            storePassword = signingVariable("ORBITA_TEST_STORE_PASSWORD")
+            keyAlias = "orbita-test"
+            keyPassword = signingVariable("ORBITA_TEST_KEY_PASSWORD")
+        }
     }
 
     buildTypes {
