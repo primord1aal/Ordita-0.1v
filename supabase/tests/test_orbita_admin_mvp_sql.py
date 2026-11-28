@@ -131,15 +131,67 @@ class AdminMvpTests(unittest.TestCase):
         self.assertEqual(self.call('select orbita_admin_api.snapshot();')['active_orders'][0]['driver_phone'],
                          DRIVER)
 
-    def test_flat_fare_captures_only_new_orders_in_each_channel(self):
-        unpriced = self.call(self.guest_sql(uuid.uuid4()))['order_id']
-        self.admin('insert into orbita_admin_private.flat_fare (amount_kopecks) values (12345);')
-        registered = self.rpc('create', {'request_id': str(uuid.uuid4()), 'pickup': base.PICKUP,
-                                        'destination': base.DESTINATION})['order']
-        self.assertEqual(registered['fare_kopecks'], 12345)
-        self.admin('update orbita_admin_private.flat_fare set amount_kopecks=23456;')
-        priced = self.call(self.guest_sql(uuid.uuid4(), number=DRIVER))['order_id']
+    def test_tariff_zones_lock_price_and_charge_only_outside_road_distance(self):
+        pickup = {'address': 'Откуда', 'latitude': 55, 'longitude': 82}
+        destination = {'address': 'Куда', 'latitude': 55, 'longitude': 82.04}
+        zones = [
+            {'name': 'Первая', 'price_kopecks': 15000, 'south': 54.99, 'north': 55.01,
+             'west': 81.99, 'east': 82.01},
+            {'name': 'Вторая', 'price_kopecks': 20000, 'south': 54.99, 'north': 55.01,
+             'west': 82.03, 'east': 82.05},
+        ]
+        make_tariffs = lambda revision, values, rate: (
+            f"select orbita_admin_api.save_tariffs({revision},{base.point_sql(values)},{rate});"
+        )
+        self.call(make_tariffs(0, zones, 1000), actor=base.D, error='ORB_ADMIN_FORBIDDEN')
+        self.call(make_tariffs(0, [zones[0], {**zones[1], 'west': 82}], 1000),
+                  error='ORB_TARIFF_OVERLAP')
+        self.assertEqual(self.call(make_tariffs(0, zones, 1000))['revision'], 1)
+        self.assertEqual(self.call(make_tariffs(0, zones, 1000))['revision'], 1)
+        self.call(make_tariffs(0, zones, 2000), error='ORB_TARIFF_CHANGED')
+
+        guest_request = uuid.uuid4()
+        guest = (
+            f"select orbita_admin_api.create_guest_order('{guest_request}', '{GUEST}',"
+            f"{base.point_sql(pickup)}, {base.point_sql(destination)});"
+        )
+        self.call(guest, error='ORB_FARE_ROUTE_REQUIRED')
+        lines = base.point_sql([[[82, 55], [82.02, 55], [82.04, 55]]])
+        def record(actor):
+            return (
+                f"select public.orbita_record_fare_route('{actor}', array[55,82,55,82.04],"
+                f"{lines},4000);"
+            )
+        self.call(record(base.A), error='permission denied')
+        self.admin(f"set role service_role;{record(base.B)}")
+        self.call(guest, error='ORB_FARE_ROUTE_REQUIRED')
+        registered = self.rpc('create', {'request_id': str(uuid.uuid4()), 'pickup': pickup,
+                                        'destination': destination})['order']
+        self.assertEqual(registered['fare_kopecks'], 17000)
+
+        self.admin(f"set role service_role;{record(base.A)}")
+        self.call(make_tariffs(1, zones, 2000))
+        self.call(guest, error='ORB_FARE_ROUTE_REQUIRED')
+        self.admin(f"set role service_role;{record(base.A)}")
+        created = self.call(guest)
+        self.admin("update orbita_admin_private.fare_routes set expires_at=clock_timestamp();")
+        self.assertEqual(created, self.call(guest))
+        self.call(guest.replace(str(guest_request), str(uuid.uuid4())).replace(GUEST, DRIVER),
+                  error='ORB_FARE_ROUTE_REQUIRED')
+        snapshot = self.call('select orbita_admin_api.snapshot();')
+        self.assertEqual({order['id']: order['fare_kopecks'] for order in snapshot['active_orders']},
+                         {registered['id']: 17000, created['order_id']: 19000})
+        self.assertEqual(snapshot['tariffs']['revision'], 2)
+
+    def test_zone_price_without_kilometer_rate_applies_only_inside_one_zone(self):
+        zone = {'name': 'Чик', 'price_kopecks': 13000, 'south': 54.9, 'north': 55.1,
+                'west': 82.4, 'east': 82.5}
+        unpriced = self.call(self.guest_sql(uuid.uuid4(), number=DRIVER))['order_id']
+        self.call(f"select orbita_admin_api.save_tariffs(0,{base.point_sql([zone])},null);")
+        within = self.call(self.guest_sql(uuid.uuid4()))['order_id']
+        outside = self.call(self.guest_sql(uuid.uuid4(), number='+79000000003',
+                                          destination={**base.DESTINATION, 'longitude': 82.6}))['order_id']
         snapshot = self.call('select orbita_admin_api.snapshot();')
         fares = {order['id']: order['fare_kopecks'] for order in snapshot['active_orders']}
-        self.assertEqual(fares, {unpriced: None, registered['id']: 12345, priced: 23456})
-        self.call('select * from orbita_admin_private.flat_fare;', actor=base.D, error='permission denied')
+        self.assertEqual(fares, {unpriced: None, within: 13000, outside: None})
+        self.call('select * from orbita_admin_private.tariffs;', actor=base.D, error='permission denied')

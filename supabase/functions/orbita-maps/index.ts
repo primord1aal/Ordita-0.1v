@@ -8,6 +8,11 @@ const identities = new Map<string,{uid:string;expires:number}>();
 const verifying = new Map<string,Promise<string | null>>();
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 const pngHeader = [0, 0, 0, 13, 73, 72, 68, 82]; // Length and type of the IHDR chunk.
+const cors = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'authorization, apikey',
+  'access-control-allow-methods': 'GET, OPTIONS',
+};
 
 function validPayload(kind: MapPayload, bytes: Uint8Array): boolean {
   if (kind === 'tile') {
@@ -33,7 +38,33 @@ function validPayload(kind: MapPayload, bytes: Uint8Array): boolean {
 
 function response(status:number) {
   return new Response(JSON.stringify({error:status === 429 ? 'maps_limit' : 'maps_unavailable'}),
-    {status,headers:{'content-type':'application/json','cache-control':'no-store'}});
+    {status,headers:{...cors,'content-type':'application/json','cache-control':'no-store'}});
+}
+
+async function recordFareRoute(uid: string, waypoints: string, bytes: Uint8Array) {
+  const feature = JSON.parse(new TextDecoder().decode(bytes)).features[0];
+  const geometry = feature?.geometry;
+  const meters = feature?.properties?.distance;
+  const lines = geometry?.type === 'LineString' ? [geometry.coordinates] :
+    geometry?.type === 'MultiLineString' ? geometry.coordinates : null;
+  if (typeof meters !== 'number' || !Number.isFinite(meters) || meters <= 0 || meters > 500000 ||
+      !Array.isArray(lines) || !lines.length || lines.length > 64) return;
+  let points = 0;
+  for (const line of lines) {
+    if (!Array.isArray(line) || line.length < 2 || (points += line.length) > 10000) return;
+    for (const point of line) {
+      if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1]) ||
+          Math.abs(point[0]) > 180 || Math.abs(point[1]) > 90) return;
+    }
+  }
+  const recorded = await fetch(project + '/rest/v1/rpc/orbita_record_fare_route', {
+    method: 'POST',
+    headers: {apikey: serviceKey, Authorization: 'Bearer ' + serviceKey, 'Content-Type': 'application/json'},
+    body: JSON.stringify({p_actor: uid, p_waypoints: waypoints.split(/[|,]/).map(Number),
+      p_lines: lines, p_meters: meters}),
+    redirect: 'error', signal: AbortSignal.timeout(3000),
+  });
+  await recorded.body?.cancel();
 }
 
 function failedDependency(error: unknown, status: 502 | 503): Response {
@@ -71,6 +102,9 @@ async function identity(token:string):Promise<string | null> {
   try { return await task; } finally { verifying.delete(token); }
 }
 Deno.serve(async request => {
+  if (request.method === 'OPTIONS' && new URL(request.url).searchParams.get('path') === '/v1/routing') {
+    return new Response(null, {status: 204, headers: cors});
+  }
   if (request.method !== 'GET') return response(405);
   if (!serviceKey || !providerKey) return response(503);
   const token = request.headers.get('Authorization') ?? '';
@@ -105,7 +139,14 @@ Deno.serve(async request => {
     const bytes=new Uint8Array(size); let offset=0;
     for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
     if(!validPayload(plan.payload, bytes)) return response(502);
+    if (plan.payload === 'route') {
+      // Preserve route previews while the tariff migration is pending or its store is unavailable.
+      // Order creation independently requires fresh server-side evidence when the rate is enabled.
+      await recordFareRoute(uid, plan.url.searchParams.get('waypoints')!, bytes).catch(() => {});
+    }
     const type = plan.payload === 'tile' ? 'image/png' : 'application/json';
-    return new Response(bytes,{headers:{'content-type':type,'cache-control':'private,max-age=60','x-content-type-options':'nosniff'}});
+    return new Response(bytes,{headers:{...(plan.payload === 'route' ? cors : {}),
+      'content-type':type,'cache-control':plan.payload === 'route' ? 'no-store' : 'private,max-age=60',
+      'x-content-type-options':'nosniff'}});
   } catch (error) { return failedDependency(error, 502); }
 });

@@ -28,6 +28,7 @@ const timeFormat = new Intl.DateTimeFormat('ru-RU', {
 });
 const fareFormat = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
 const vehicleFields = ['make', 'model', 'color', 'plate'];
+const zoneBounds = ['south', 'north', 'west', 'east'];
 const status = element('status');
 const signIn = element('sign-in');
 const signInView = element('sign-in-view');
@@ -40,6 +41,8 @@ const phoneSubmit = element('create-phone');
 const phoneResult = element('phone-result');
 const guestChoice = element('phone-guest');
 const vehicleForm = element('vehicle-form');
+const tariffsForm = element('tariffs-form');
+const tariffZones = element('tariff-zones');
 
 let api;
 let token = null;
@@ -48,6 +51,7 @@ let visibleBoard = null;
 let phoneIntent = null;
 let restrictionIntent = null;
 let vehicleEdit = null;
+let tariffRevision = null;
 
 function message(text, error = false) {
   status.textContent = text;
@@ -158,7 +162,8 @@ function renderOperations(operations, query) {
 
   const audit = (operations?.audit ?? []).map(event => row(
     time(event.created_at),
-    event.action === 'vehicle_updated' ? 'Обновлён автомобиль водителя' :
+    event.action === 'tariffs_updated' ? 'Обновлены тарифы' :
+      event.action === 'vehicle_updated' ? 'Обновлён автомобиль водителя' :
       ['phone_order', 'guest_phone_order'].includes(event.action) ? 'Создан телефонный заказ' :
       event.details.restricted ? 'Предложения ограничены' : 'Ограничение снято',
     identifier(event.target_id), identifier(event.actor_id),
@@ -227,6 +232,7 @@ function clearData() {
   updatePhoneType();
   phoneResult.textContent = '';
   closeVehicle();
+  closeTariffs();
   element('updated-at').textContent = 'Данные ещё не загружены';
 }
 
@@ -251,6 +257,10 @@ function updateControls() {
   refresh.disabled = busy;
   phoneSubmit.disabled = busy || visibleBoard?.operations?.phone_orders_enabled !== true;
   element('save-vehicle').disabled = busy || !vehicleEdit;
+  const editTariffs = element('edit-tariffs');
+  editTariffs.hidden = !visibleBoard?.snapshot.tariffs || !visibleBoard?.operations;
+  editTariffs.disabled = busy;
+  element('save-tariffs').disabled = busy || tariffRevision === null;
   element('phone-guest-choice').hidden = visibleBoard?.snapshot.admin_mvp_enabled !== true;
   updatePhoneType();
   for (const button of panels.drivers.body.querySelectorAll('button')) {
@@ -397,6 +407,78 @@ function closeVehicle() {
   element('vehicle-panel').hidden = true;
 }
 
+function closeTariffs() {
+  tariffRevision = null;
+  tariffsForm.reset();
+  tariffZones.replaceChildren();
+  element('tariffs-panel').hidden = true;
+}
+
+function updateZoneLimit() {
+  element('add-zone').disabled = tariffZones.childElementCount >= 20;
+}
+
+function addZone(zone) {
+  const fields = element('tariff-zone-template').content.firstElementChild.cloneNode(true);
+  if (zone) {
+    fields.querySelector('[name=name]').value = zone.name;
+    fields.querySelector('[name=price]').value = zone.price_kopecks / 100;
+    for (const key of zoneBounds) fields.querySelector('[name=' + key + ']').value = zone[key];
+  }
+  fields.querySelector('button').addEventListener('click', () => {
+    fields.remove();
+    updateZoneLimit();
+  });
+  tariffZones.append(fields);
+  updateZoneLimit();
+  return fields;
+}
+
+element('edit-tariffs').addEventListener('click', () => {
+  const tariffs = visibleBoard?.snapshot.tariffs;
+  if (!tariffs || request || tariffRevision !== null) return;
+  tariffRevision = tariffs.revision;
+  for (const zone of tariffs.zones) addZone(zone);
+  updateZoneLimit();
+  element('outside-price').value = tariffs.outside_kopecks_per_km === null
+    ? '' : tariffs.outside_kopecks_per_km / 100;
+  element('tariffs-panel').hidden = false;
+  element('save-tariffs').disabled = false;
+  element('outside-price').focus();
+});
+
+element('add-zone').addEventListener('click', () => addZone().querySelector('input').focus());
+element('close-tariffs').addEventListener('click', () => {
+  closeTariffs();
+  element('edit-tariffs').focus();
+});
+
+tariffsForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (tariffRevision === null) return;
+  const outside = element('outside-price');
+  const zones = Array.from(tariffZones.children, fields => {
+    const input = key => fields.querySelector('[name=' + key + ']');
+    return {
+      name: input('name').value.trim(),
+      price_kopecks: Math.round(input('price').valueAsNumber * 100),
+      ...Object.fromEntries(zoneBounds.map(key => [key, input(key).valueAsNumber])),
+    };
+  });
+  const value = { revision: tariffRevision, zones,
+    outside_kopecks_per_km: outside.value ? Math.round(outside.valueAsNumber * 100) : null };
+  void mutate(
+    (accessToken, signal) => api.saveTariffs(accessToken, value, signal),
+    () => {
+      closeTariffs();
+      message('Тарифы сохранены для новых заказов.');
+    },
+    error => message(error.status === 409 ? 'Тарифы изменились. Откройте их заново.' :
+      error.status === 400 || error.kind === 'invalid-input' ? 'Проверьте цены и границы. Зоны не должны пересекаться.' :
+        'Сервер не подтвердил изменение тарифов. Повторите сохранение.', true),
+  );
+});
+
 async function openVehicle(driver) {
   if (!token || request || document.hidden || visibleBoard?.snapshot.admin_mvp_enabled !== true) return;
   closeVehicle();
@@ -474,6 +556,9 @@ function updatePhoneType() {
 guestChoice.addEventListener('change', updatePhoneType);
 
 function describePhoneError(error) {
+  if (['fare-route', 'fare-route-required'].includes(error.kind)) {
+    return 'Не удалось построить маршрут для расчёта тарифа. Проверьте точки и повторите заказ.';
+  }
   if (error.kind === 'invalid-input') return 'Проверьте данные пассажира и две разные точки.';
   if (error.status === 400) return 'Проверьте доступ пассажира и данные заказа.';
   if (error.status === 404) return 'Телефонные заказы пока недоступны.';

@@ -38,7 +38,10 @@
           <h1 id="dashboard-title" tabindex="-1">Диспетчерская</h1>
           <p id="updated-at">Данные ещё не загружены</p>
         </div>
-        <button id="refresh" class="button secondary" type="button">Обновить</button>
+        <div class="table-actions">
+          <button id="edit-tariffs" class="button secondary" type="button" hidden>Тарифы</button>
+          <button id="refresh" class="button secondary" type="button">Обновить</button>
+        </div>
       </div>
     </section>
     <p id="status" class="status" role="status" aria-live="polite">Проверяем настройки подключения…</p>
@@ -119,6 +122,39 @@
         </div>
         <p id="drivers-empty" class="empty" hidden>Водители не найдены.</p>
       </section>
+
+      <section id="tariffs-panel" class="panel full" aria-labelledby="tariffs-title" hidden>
+        <div class="panel-head"><h2 id="tariffs-title">Тарифы</h2></div>
+        <form id="tariffs-form" class="phone-form">
+          <label>За километр вне зон, ₽
+            <input id="outside-price" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal">
+          </label>
+          <p>Оставьте поле пустым, если цена за километр ещё не согласована.</p>
+          <div id="tariff-zones" class="phone-form"></div>
+          <button id="add-zone" class="button secondary" type="button">Добавить населённый пункт</button>
+          <div class="table-actions">
+            <button id="save-tariffs" class="button primary" type="submit">Сохранить тарифы</button>
+            <button id="close-tariffs" class="button secondary" type="button">Закрыть</button>
+          </div>
+        </form>
+      </section>
+
+      <template id="tariff-zone-template">
+        <fieldset>
+          <legend>Тарифная зона</legend>
+          <label>Населённый пункт <input name="name" maxlength="80" required></label>
+          <label>Цена поездки в зоне, ₽
+            <input name="price" type="number" min="0.01" max="100000" step="0.01" inputmode="decimal" required>
+          </label>
+          <div class="coordinates">
+            <label>Южная широта <input name="south" type="number" min="-90" max="90" step="any" required></label>
+            <label>Северная широта <input name="north" type="number" min="-90" max="90" step="any" required></label>
+            <label>Западная долгота <input name="west" type="number" min="-180" max="180" step="any" required></label>
+            <label>Восточная долгота <input name="east" type="number" min="-180" max="180" step="any" required></label>
+          </div>
+          <button class="button secondary" type="button">Удалить зону</button>
+        </fieldset>
+      </template>
 
       <section id="vehicle-panel" class="panel full" aria-labelledby="vehicle-title" hidden>
         <div class="panel-head"><h2 id="vehicle-title">Автомобиль</h2></div>

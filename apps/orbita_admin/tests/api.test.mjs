@@ -167,3 +167,39 @@ test('vehicle save sends the current record as a precondition and canonical phon
   assert.deepEqual(await client.saveVehicle(token, { driverId, expected: current, vehicle, phone }),
     { vehicle, phone });
 });
+
+test('phone order requests a trusted route only after the server requires one', async () => {
+  const requests = [];
+  const client = createAdminApi(key, async (url, init) => {
+    requests.push({ url, body: init.body });
+    if (requests.length === 1) return Response.json({ message: 'ORB_FARE_ROUTE_REQUIRED' }, { status: 400 });
+    if (requests.length === 2) {
+      const route = new URL(url);
+      assert.equal(route.pathname, '/functions/v1/orbita-maps');
+      assert.equal(route.searchParams.get('waypoints'), '55,82.43|55.01,82.44');
+      assert.equal(init.headers.Authorization, 'Bearer ' + token);
+      return Response.json({ type: 'FeatureCollection' });
+    }
+    return Response.json({ order_id: requestId, status: 'created', expires_at: '2026-11-24T08:05:00Z' });
+  });
+  await client.createPhoneOrder(token, { requestId, passengerId, pickup, destination });
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[0], requests[2]);
+});
+
+test('tariff update uses integer kopecks and the revision from the panel', async () => {
+  const config = {
+    revision: 2, outside_kopecks_per_km: 1500,
+    zones: [{ name: 'Чик', price_kopecks: 13000, south: 54.9, north: 55.1, west: 82.4, east: 82.5 }],
+  };
+  const client = createAdminApi(key, async (url, init) => {
+    assert.equal(url, project + '/rest/v1/rpc/save_tariffs');
+    assert.deepEqual(JSON.parse(init.body), {
+      p_revision: 2, p_zones: config.zones, p_outside_kopecks_per_km: 1500,
+    });
+    return Response.json({ ...config, revision: 3 });
+  });
+  assert.equal((await client.saveTariffs(token, config)).revision, 3);
+  await assert.rejects(client.saveTariffs(token, { ...config, outside_kopecks_per_km: 10.5 }),
+    { kind: 'invalid-input' });
+});
