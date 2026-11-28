@@ -10,7 +10,23 @@
 
 После подтверждённого `applied_and_verified` для Trips защищённая ветка обновлена обычным fast-forward до серверного SHA второго пакета. Для запуска Preview владелец выставляет `ORBITA_DISPATCH_ALLOWED_SHA=c54f363d57eff1198d7578e6e10340d4f4102f08` и `ORBITA_DISPATCH_ALLOWED_OPERATION=preview` в `orbita-mobile-test-orders-migrations`. Перед ручным одобрением **Services Preview** выбрать `operation=preview`, указать `approved_sha=c54f363d57eff1198d7578e6e10340d4f4102f08`, `project_ref=fjqghohhohgvwlmefdmo` и оставить поля доказательства пустыми. Ожидаются `preview_passed`, `ORBITA-services-preview-<run_id>` и `ORBITA-services-backup-<run_id>`. Для отдельно одобренного **Services Apply** потребуются `operation=apply`, ID успешного Preview того же SHA и SHA-256 копии. Ожидаются `applied_and_verified` и шестая запись истории. Объекты до и после проверяются по закреплённому каталогу. [GitHub Environment](https://github.com/primord1aal/Ordita-0.1v/settings/environments) · [Services workflow](https://github.com/primord1aal/Ordita-0.1v/actions/workflows/orbita-services-migration.yml)
 
-Services Preview №46188823733 запущен. `verify` и `entry` прошли, `guarded` ждёт ручного одобрения. [Запуск](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46188823733)
+Services Preview №46188823733 завершён с `preview_passed`. Все три задания прошли, ручное одобрение подтверждено. Сверены SHA-256 обоих скачанных ZIP по метаданным GitHub. SHA-256 внутреннего `snapshot.tar.gpg` совпал с отчётом. Отчёт подтверждает расшифровку, восстановление семи SQL-схем и репетицию миграции `202611290002` в контейнере без сети. [Запуск](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46188823733) · [Отчёт](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46188823733/artifacts/15281325889) · [Зашифрованная копия](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46188823733/artifacts/15281276059)
+
+### Допуск Services Apply
+
+В `orbita-mobile-test-orders-migrations` нужно поменять только `ORBITA_DISPATCH_ALLOWED_OPERATION` на `apply`. Значение `ORBITA_DISPATCH_ALLOWED_SHA` сверено с защищённой веткой и остаётся `c54f363d57eff1198d7578e6e10340d4f4102f08`. [GitHub Environment](https://github.com/primord1aal/Ordita-0.1v/settings/environments)
+
+Проверенные параметры запуска на `codex/orbita-e2e-test-060`.
+
+```text
+operation=apply
+approved_sha=c54f363d57eff1198d7578e6e10340d4f4102f08
+project_ref=fjqghohhohgvwlmefdmo
+preview_run_id=46188823733
+backup_sha256=f6ee9b86cee7256162d754ba2f1840d74b13197e4554efda4ef2dee3cf01875a
+```
+
+Запуск требует отдельного разрешения владельца, задание `guarded` — ручного одобрения. Ожидаются `applied_and_verified` и шестая запись истории `202611290002`. Для сравнения состояния с Preview держать тестовые клиенты закрытыми до конца Apply.
 
 В пакет не входят активация расширений или расписания, публикация Edge Function, изменение списка схем Data API и закрытый HTTPS-хост. Для этих действий действуют отдельные шаги ниже.
 
