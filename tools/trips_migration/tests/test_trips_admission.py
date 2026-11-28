@@ -91,7 +91,7 @@ class TransactionTests(unittest.TestCase):
             changes = dict(c, run_id='2', operation='apply', preview_run_id='1', backup_sha256=digest)
             # Present the production network marker after proving the socket-only local restore.
             receipt['backup']['network'] = 'none'
-            self.db.apply_trips = self.db.execute
+            self.db.apply_packet = self.db.execute
             protected = state.protected_hash(self.db)
             result = execute(changes, self.db, ROOT, paths/'work', paths/'apply', paths/'encrypted', proof=receipt)
             self.assertEqual(result['status'], 'applied_and_verified')

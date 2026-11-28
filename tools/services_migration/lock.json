@@ -1,0 +1,31 @@
+{
+  "workflow": "orbita-services-migration.yml",
+  "version": "202611290002",
+  "name": "services_integration",
+  "executor": "orbita_services_transaction_v1",
+  "sha256": "cd74f1eabad86af30242de19ab710204526f24b15f314b237ce8f9468a4a6737",
+  "sources": [
+    {
+      "path": "tools/services_migration/sql/orbita_dispatch_autonomy.sql",
+      "sha256": "72f4d5af8e9ae30b54f587335bf6b38107e2afd064d92baf50e6b189f05fa378"
+    },
+    {
+      "path": "tools/services_migration/sql/orbita_admin_read_model.sql",
+      "sha256": "8ff5754e353f2bf88faaa17753b4f74b99d78e0d43d96d1017e803cd34ff8777"
+    },
+    {
+      "path": "supabase/proposals/orbita_admin_operations.sql",
+      "sha256": "e8f250b960f1fe18c536bae654249e5ed9796a0cfb92af711f5692ee18137524"
+    },
+    {
+      "path": "supabase/proposals/orbita_admin_phone_orders.sql",
+      "sha256": "a5e45cec16d3579e03c25990d1b8478953b21a0887d98d1ae5fa75caa13445e6"
+    },
+    {
+      "path": "supabase/proposals/orbita_dispatch_push.sql",
+      "sha256": "42747590bbf22e386586b2767528818c47d7f354f7939d5ec422c6d2e84368c4"
+    }
+  ],
+  "before_catalog_sha256": "00690a6c44e5707bafb9b88c671832af15876c8287ec8d9fbccf2ec0ac624df8",
+  "after_catalog_sha256": "e3abb17b405680227cf70b5dbb1d39aafc357e269b09311b14a49334ef07d298"
+}

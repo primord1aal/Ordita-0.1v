@@ -8,12 +8,16 @@ All other relations retain SHARE ROW EXCLUSIVE. No arbitrary fallback exists.
 """
 
 
-def lock_sql():
-    return """SELECT pg_catalog.pg_advisory_xact_lock(76421,4);
+from .catalog import quoted
+
+
+def lock_sql(*, extra_schemas=()):
+    schemas = quoted(('auth', 'public', 'orbita_mobile_private', 'supabase_migrations', *extra_schemas))
+    return f"""SELECT pg_catalog.pg_advisory_xact_lock(76421,4);
 DO $locks$ DECLARE r record; BEGIN
  FOR r IN SELECT c.oid,n.nspname,c.relname,c.relkind,pg_get_userbyid(c.relowner) AS owner
   FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-  WHERE n.nspname IN ('auth','public','orbita_mobile_private','supabase_migrations')
+  WHERE n.nspname IN ({schemas})
     AND c.relkind IN ('r','p') ORDER BY n.nspname,c.relname LOOP
   IF pg_catalog.has_table_privilege(current_user,r.oid,'MAINTAIN,UPDATE,DELETE,TRUNCATE') THEN
    EXECUTE format('LOCK TABLE %I.%I IN SHARE ROW EXCLUSIVE MODE',r.nspname,r.relname);
