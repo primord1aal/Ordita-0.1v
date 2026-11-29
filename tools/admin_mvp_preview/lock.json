@@ -4,6 +4,11 @@
   "name": "admin_mvp_integration",
   "executor": "orbita_admin_mvp_preview_v1",
   "sha256": "04a56cc8b5db4a3da6bb68acb19e02ac46ebfea3fb355a1a156b42236d8c6840",
+  "accepted_preview": {
+    "run_id": "46243363224",
+    "source_sha": "51d83298a902b97b8d78ae7c328b8a1dc07c6105",
+    "backup_sha256": "78d0e3fca0a16ab5b698168f8c664267d381b025a1f5dbafc8f96241f5754ac1"
+  },
   "sources": [
     {
       "path": "supabase/proposals/orbita_admin_mvp.sql",

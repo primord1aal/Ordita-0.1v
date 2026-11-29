@@ -1,4 +1,4 @@
-name: Орбита — защищённый Preview диспетчерской
+name: Орбита — защищённое подключение диспетчерской
 run-name: "Орбита Admin MVP: ${{ inputs.operation || 'verify' }} @ ${{ github.sha }}"
 on:
   push:
@@ -11,7 +11,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [preview]
+        options: [preview, apply]
         required: true
         default: preview
       approved_sha:
@@ -20,6 +20,14 @@ on:
       project_ref:
         type: string
         required: true
+      preview_run_id:
+        description: 'Для Apply: подтверждённый Preview №46243363224'
+        type: string
+        default: ''
+      backup_sha256:
+        description: 'Для Apply: SHA-256 файла snapshot.tar.gpg из Preview'
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -52,7 +60,7 @@ jobs:
           test_version="$(/usr/lib/postgresql/17/bin/postgres --version)"
           runuser -u postgres -- env TMPDIR=/tmp/orbita-admin-mvp-checks PYTHONDONTWRITEBYTECODE=1 ORBITA_ORDERS_PG_BIN=/usr/lib/postgresql/17/bin ORBITA_ORDERS_PG_VERSION="$test_version" python3 -m unittest tools.admin_mvp_preview.test_preview -v
   entry:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'preview' && github.ref == 'refs/heads/codex/orbita-e2e-test-060'
+    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["preview","apply"]'), inputs.operation) && github.ref == 'refs/heads/codex/orbita-e2e-test-060'
     needs: verify
     runs-on: ubuntu-24.04
     outputs:
@@ -67,17 +75,19 @@ jobs:
           ORBITA_OPERATION: ${{ inputs.operation }}
           ORBITA_DISPATCH_REPO_ENABLED: ${{ vars.ORBITA_DISPATCH_REPO_ENABLED }}
           ORBITA_REQUEST_SHA: ${{ inputs.approved_sha }}
+          ORBITA_PREVIEW_RUN_ID: ${{ inputs.preview_run_id }}
+          ORBITA_BACKUP_SHA256: ${{ inputs.backup_sha256 }}
           OUTSIDE_ORBITA_DISPATCH_CLOUD_ENABLED: ${{ vars.ORBITA_DISPATCH_CLOUD_ENABLED }}
           OUTSIDE_ORBITA_DISPATCH_ALLOWED_SHA: ${{ vars.ORBITA_DISPATCH_ALLOWED_SHA }}
           OUTSIDE_ORBITA_DISPATCH_ALLOWED_OPERATION: ${{ vars.ORBITA_DISPATCH_ALLOWED_OPERATION }}
         run: |
           if [[ "$ORBITA_DISPATCH_REPO_ENABLED" != true ]]; then
-            echo '::error::ORBITA_DISPATCH_REPO_ENABLED must be true to admit Preview.'
+            echo '::error::ORBITA_DISPATCH_REPO_ENABLED must be true for protected operations.'
             exit 1
           fi
           python3 -m tools.admin_mvp_preview entry
   guarded:
-    if: needs.entry.outputs.admitted == 'true' && inputs.operation == 'preview'
+    if: needs.entry.outputs.admitted == 'true' && contains(fromJSON('["preview","apply"]'), inputs.operation)
     needs: [verify, entry]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -103,25 +113,59 @@ jobs:
           ORBITA_EXPECTED_REF: ${{ vars.SUPABASE_TEST_PROJECT_REF }}
           ORBITA_FORBIDDEN_REF: ${{ vars.SUPABASE_FORBIDDEN_PROJECT_REF }}
           ORBITA_REQUEST_REF: ${{ inputs.project_ref }}
+          ORBITA_PREVIEW_RUN_ID: ${{ inputs.preview_run_id }}
+          ORBITA_BACKUP_SHA256: ${{ inputs.backup_sha256 }}
           ORBITA_DATABASE_URL: postgresql://postgres.fjqghohhohgvwlmefdmo@aws-0-eu-north-1.pooler.supabase.com:5432/postgres?sslmode=verify-full
         run: python3 -m tools.admin_mvp_preview gate
       - name: Закреплённый образ PostgreSQL
         run: docker pull postgres@sha256:839fbb5a4942a7758dd93e18b42ea5649807491a0545b5eeeb8f0b8bb11857a5
-      - name: Копия в режиме чтения и репетиция без сети
+      - name: Одобренная операция и проверка результата
         env:
           PGPASSWORD: ${{ secrets.ORBITA_TEST_DB_PASSWORD }}
-          ORBITA_ORDERS_BACKUP_PASSPHRASE: ${{ secrets.ORBITA_ORDERS_BACKUP_PASSPHRASE }}
+          ORBITA_ORDERS_BACKUP_PASSPHRASE: ${{ inputs.operation == 'preview' && secrets.ORBITA_ORDERS_BACKUP_PASSPHRASE || '' }}
           ORBITA_DATABASE_CA_PEM: ${{ vars.ORBITA_TEST_DB_CA_PEM }}
           SUPABASE_TEST_PROJECT_REF: ${{ vars.SUPABASE_TEST_PROJECT_REF }}
           ORBITA_DATABASE_URL: postgresql://postgres.fjqghohhohgvwlmefdmo@aws-0-eu-north-1.pooler.supabase.com:5432/postgres?sslmode=verify-full
-        run: python3 -m tools.admin_mvp_preview preview
+        run: python3 -m tools.admin_mvp_preview execute
+      - name: Сводка проверки после Apply
+        if: success() && inputs.operation == 'apply'
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          receipt = json.loads(Path('build/admin-mvp-public/apply.json').read_text())
+          assert receipt['status'] == 'applied_and_verified'
+          assert receipt['preservation_verified'] is True
+          assert receipt['versions'][-1] == '202611290003'
+          assert re.fullmatch('[a-f0-9]{64}', receipt['preserved_sha256'])
+          print('::notice title=Admin MVP post-commit verification::'
+                'Migration 202611290003, catalogue and migration history verified. '
+                'Existing data fingerprint matches the pre-Apply read.')
+          print('::notice title=Verified preservation SHA-256::' + receipt['preserved_sha256'])
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success() && inputs.operation == 'preview'
         with:
           name: ORBITA-admin-mvp-preview-${{ github.run_id }}
           path: build/admin-mvp-public/preview.json
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success() && inputs.operation == 'preview'
         with:
           name: ORBITA-admin-mvp-backup-${{ github.run_id }}
           path: build/admin-mvp-backup/snapshot.tar.gpg
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.operation == 'apply'
+        with:
+          name: ORBITA-admin-mvp-apply-${{ github.run_id }}
+          path: build/admin-mvp-public/apply.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.operation == 'apply'
+        with:
+          name: ORBITA-admin-mvp-apply-inspection-${{ github.run_id }}
+          path: build/admin-mvp-public/apply_inspection.json
+          if-no-files-found: ignore

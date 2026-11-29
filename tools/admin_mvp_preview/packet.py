@@ -1,4 +1,4 @@
-"""Preview the accepted dispatcher SQL without a live Apply path."""
+"""Guard the accepted dispatcher SQL and its verified Preview."""
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ from tools.orders_migration.host_rls import metadata_sql, validate as validate_h
 from tools.orders_migration.locks import lock_sql
 from tools.services_migration import policy as services
 from tools.services_migration.state import application_digest_sql, digest_of, query
-from tools.trips_migration.policy import HEX64, PacketAdmission, checked_sources, require
+from tools.trips_migration.policy import HEX40, HEX64, PacketAdmission, checked_sources, require
 from tools.trips_migration.state import FINGERPRINT_SETTINGS_SQL
 
 
@@ -29,6 +29,7 @@ OPERATIONS = {
 NEW_RELATIONS = ('driver_contacts', 'guest_contacts', 'tariffs', 'fare_routes')
 HISTORY_COLUMNS = [('version', 'text'), ('statements', 'text[]'), ('name', 'text')]
 MANAGED_HISTORY_COLUMNS = [('created_by', 'text'), ('idempotency_key', 'text'), ('rollback', 'text[]')]
+ACCEPTED_PREVIEW = LOCK['accepted_preview']
 
 
 def catalogue_objects(catalogue):
@@ -62,18 +63,36 @@ def verify_packet(root):
     require(HEX64.fullmatch(LOCK['after_catalog_sha256']), 'Pinned dispatcher catalogue required.')
     require(LOCK['before_objects'] and all(HEX64.fullmatch(value) for value in LOCK['before_objects'].values()),
             'Pinned object checksums required.')
+    require(ACCEPTED_PREVIEW['run_id'].isascii() and ACCEPTED_PREVIEW['run_id'].isdigit()
+            and HEX40.fullmatch(ACCEPTED_PREVIEW['source_sha'])
+            and HEX64.fullmatch(ACCEPTED_PREVIEW['backup_sha256']), 'Pinned Preview provenance required.')
 
 
-class PreviewAdmission(PacketAdmission):
+class AdminMvpAdmission(PacketAdmission):
     def versions(self, after=False):
         return versions(after)
 
     def validate_source(self, c, root, outside=None):
-        require(c.get('operation') == 'preview', 'Dispatcher operation is Preview only.')
+        require(c.get('operation') in ('preview', 'apply'), 'Unsupported dispatcher operation.')
         super().validate_source(c, root, outside)
+        if c['operation'] == 'apply':
+            require(c.get('preview_run_id') == ACCEPTED_PREVIEW['run_id']
+                    and c.get('backup_sha256') == ACCEPTED_PREVIEW['backup_sha256'],
+                    'Apply requires the specifically accepted Preview and snapshot.')
+
+    def validate_proof(self, receipt, c):
+        require(c.get('preview_run_id') == ACCEPTED_PREVIEW['run_id']
+                and c.get('backup_sha256') == ACCEPTED_PREVIEW['backup_sha256'],
+                'Apply proof differs from the accepted Preview.')
+        super().validate_proof(receipt, dict(c, sha=ACCEPTED_PREVIEW['source_sha']))
+
+    def validate_preview(self, run, receipt, c):
+        # The Apply executor lives on a new approved SHA. Bind the earlier receipt
+        # to its original SHA without weakening the current checkout or approval.
+        super().validate_preview(run, receipt, dict(c, sha=ACCEPTED_PREVIEW['source_sha']))
 
 
-PACKET = PreviewAdmission(LOCK, CLOUD, 'Орбита Admin MVP: ', 'admin-mvp', services.history, verify_packet)
+PACKET = AdminMvpAdmission(LOCK, CLOUD, 'Орбита Admin MVP: ', 'admin-mvp', services.history, verify_packet)
 
 
 def rows_sql():
@@ -146,12 +165,14 @@ def history_table_failures(doc):
     return [code for code, passed in checks.items() if not passed]
 
 
-def baseline_failures(doc):
+def baseline_failures(doc, *, after=False):
     failures = []
     records = doc['history']
-    if [record['version'] for record in records] != versions():
+    if [record['version'] for record in records] != versions(after):
         failures.append('MIGRATION_VERSIONS')
     expected = {r['version']: r for r in services.history(True)}
+    if after:
+        expected[LOCK['version']] = migration_record()
     observed = {r['version']: r for r in records}
     for version, pinned in expected.items():
         if observed.get(version) != pinned:
@@ -163,7 +184,8 @@ def baseline_failures(doc):
             if not (isinstance(record['entries'], int) and record['entries'] > 0
                     and HEX64.fullmatch(record['sha256'] or '')):
                 failures.append(f'OPERATION_STATEMENTS_{record["version"]}')
-    if doc['application_sha256'] != services.LOCK['after_catalog_sha256']:
+    expected_catalog = LOCK['after_catalog_sha256'] if after else services.LOCK['after_catalog_sha256']
+    if doc['application_sha256'] != expected_catalog:
         failures.append('APPLICATION_CATALOGUE')
     if doc['protected_catalog'] != orders_reference('auth'):
         failures.append('AUTH_CATALOGUE')
@@ -177,6 +199,31 @@ def baseline_failures(doc):
         failures.append('HOST_RLS')
     failures.extend(history_table_failures(doc))
     return failures
+
+
+def migration_record():
+    return dict(version=LOCK['version'], name=LOCK['name'], entries=1, sha256=LOCK['sha256'])
+
+
+def validate_after(doc):
+    failures = baseline_failures(doc, after=True)
+    if failures:
+        print('::error title=Dispatcher post-commit checks failed::' + ', '.join(failures), flush=True)
+        raise GuardError('Dispatcher post-commit checks failed.')
+
+
+def validate_preservation(before, after, proof):
+    preserved = before['preserved_sha256']
+    require(HEX64.fullmatch(preserved) and preserved == after['preserved_sha256'],
+            'Existing data differs in the post-commit read.')
+    require(after['history'][:-1] == before['history'], 'Existing migration history differs.')
+    return {
+        'preservation_verified': True,
+        'preserved_sha256': preserved,
+        'preview_run_id': str(proof['run_id']),
+        'preview_source_sha': proof['source_sha'],
+        'backup_sha256': proof['backup']['encrypted_sha256'],
+    }
 
 
 def validate_before(doc):
@@ -208,7 +255,7 @@ SELECT set_config('orbita.admin_mvp_history',({history_sql()})::text,true);
     record = (b"\nINSERT INTO supabase_migrations.schema_migrations(version,statements,name) VALUES ('"
               + LOCK['version'].encode() + b"',ARRAY[" + delimiter + packet + delimiter
               + b"],'" + LOCK['name'].encode() + b"');\n")
-    new_history = json.dumps([dict(version=LOCK['version'], name=LOCK['name'], entries=1, sha256=LOCK['sha256'])])
+    new_history = json.dumps([migration_record()])
     after = f"""
 DO $post$ BEGIN IF ({preserved_sql()}) IS DISTINCT FROM current_setting('orbita.admin_mvp_preserved')
   OR ({history_sql()}) IS DISTINCT FROM

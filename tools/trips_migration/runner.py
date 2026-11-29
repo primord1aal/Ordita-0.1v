@@ -34,7 +34,7 @@ def write_receipt(path, receipt):
 
 def execute(c, db, root, temporary, public, encrypted, passphrase='', proof=None, *,
             backup_factory=None, on_phase=ignore_phase, packet=TRIPS, plan=PLAN,
-            validate_after=state.validate_after):
+            validate_after=state.validate_after, validate_preserved=None):
     public = Path(public)
     public.mkdir(parents=True, exist_ok=True)
     base = {'source_sha': c['sha'], 'run_id': c['run_id'], 'project_ref': packet.cloud['project_ref'],
@@ -60,7 +60,11 @@ def execute(c, db, root, temporary, public, encrypted, passphrase='', proof=None
             pending=[packet.lock['version']], state_sha256=before, backup=backup))
     require(c['operation'] == 'apply' and isinstance(proof, dict), 'Preview proof required.')
     packet.validate_proof(proof, c)
+    if validate_preserved is not None:
+        on_phase('PREVIEW_SOURCE_MATCH')
     require(proof['state_sha256'] == before, 'Source changed since Preview.')
+    if validate_preserved is not None:
+        require(plan.protected_hash(db) == doc['preserved_sha256'], 'Protected rows changed during preflight.')
     statement = plan.body(root, before)
     on_phase('ATOMIC_APPLY')
     target = public/'apply.json'
@@ -68,8 +72,11 @@ def execute(c, db, root, temporary, public, encrypted, passphrase='', proof=None
     try:
         db.apply_packet(statement)
         on_phase('POST_COMMIT')
-        validate_after(plan.capture(db))
-        return write_receipt(target, dict(base, status='applied_and_verified', versions=packet.versions(True)))
+        after = plan.capture(db)
+        validate_after(after)
+        verification = {} if validate_preserved is None else validate_preserved(doc, after, proof)
+        return write_receipt(target, dict(base, status='applied_and_verified', versions=packet.versions(True),
+                                          **verification))
     except Exception:
         try:
             observed = plan.capture(db)
@@ -81,7 +88,7 @@ def execute(c, db, root, temporary, public, encrypted, passphrase='', proof=None
         raise GuardError('Apply outcome requires read-only investigation.') from None
 
 
-def main(on_phase, diagnostic, packet, plan, validate_after):
+def main(on_phase, diagnostic, packet, plan, validate_after, *, validate_preserved=None):
     os.umask(0o077)
     on_phase('GATE_LOAD')
     root = Path(os.environ['GITHUB_WORKSPACE'])
@@ -113,10 +120,10 @@ def main(on_phase, diagnostic, packet, plan, validate_after):
         require(db.query('show transaction_read_only;') == 'on', 'Read-only control query required.')
         execute(c, db, root, work, root/f'build/{packet.slug}-public', root/f'build/{packet.slug}-backup',
                 os.environ.get('ORBITA_ORDERS_BACKUP_PASSPHRASE', ''), proof, on_phase=on_phase,
-                packet=packet, plan=plan, validate_after=validate_after)
+                packet=packet, plan=plan, validate_after=validate_after, validate_preserved=validate_preserved)
 
 
-def cli(packet=TRIPS, plan=PLAN, validate_after=state.validate_after):
+def cli(packet=TRIPS, plan=PLAN, validate_after=state.validate_after, *, validate_preserved=None):
     stage = 'STARTUP'
     diagnostic = {}
 
@@ -125,7 +132,7 @@ def cli(packet=TRIPS, plan=PLAN, validate_after=state.validate_after):
         stage = value.name if isinstance(value, PreviewPhase) else value
 
     try:
-        main(phase, diagnostic, packet, plan, validate_after)
+        main(phase, diagnostic, packet, plan, validate_after, validate_preserved=validate_preserved)
         return 0
     except SettingsError as error:
         report_settings_failure(error)
