@@ -50,7 +50,15 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('nav-1')));
       await tester.pumpAndSettle();
-      expect(find.byType(HistoryScreen), findsOneWidget);
+      expect(
+        find
+            .descendant(
+              of: find.byType(HistoryScreen),
+              matching: find.text('Поездки'),
+            )
+            .hitTestable(),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('nav-0')));
       await tester.pumpAndSettle();
       await scrollTo(tester, find.byKey(const Key('pickup')), delta: -180);

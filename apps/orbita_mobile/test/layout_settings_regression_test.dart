@@ -44,13 +44,24 @@ void main() {
   testWidgets(
     'ordinary account settings contain theme and permissions without technical tools',
     (tester) async {
-      await openPreview(tester, 'Пассажир', diagnosticsEnabled: false);
+      final device = FakeDevice();
+      await openPreview(
+        tester,
+        'Пассажир',
+        device: device,
+        diagnosticsEnabled: false,
+      );
       await openProfile(tester);
       await tester.tap(find.text('Настройки'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('theme-system')), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('permission-settings')));
-      expect(find.byKey(const Key('permission-settings')), findsOneWidget);
+      final permissions = find.byKey(const Key('permission-settings'));
+      await tester.ensureVisible(permissions);
+      expect(permissions.hitTestable(), findsOneWidget);
+      device.calls.clear();
+      await tester.tap(permissions);
+      await tester.pumpAndSettle();
+      expect(device.calls, ['settings']);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await scrollTo(tester, find.text('О приложении'));

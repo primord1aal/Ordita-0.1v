@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:orbita_mobile/src/app.dart';
 import 'package:orbita_mobile/src/maps/address_models.dart';
 import 'package:orbita_mobile/src/maps/map_settings.dart';
@@ -44,6 +45,24 @@ void main() {
     final map = find.byKey(const Key('passenger-map'));
     final before = tester.getRect(map);
     final mapState = tester.state(map);
+    final controller = tester
+        .widget<FlutterMap>(find.byType(FlutterMap))
+        .mapController!;
+    const chosenCenter = LatLng(55.02, 82.44);
+    const chosenZoom = 15.0;
+    expect(controller.move(chosenCenter, chosenZoom), isTrue);
+    await tester.pumpAndSettle();
+
+    void expectCamera() {
+      final camera = controller.camera;
+      expect(camera.center.latitude, closeTo(chosenCenter.latitude, 0.000001));
+      expect(
+        camera.center.longitude,
+        closeTo(chosenCenter.longitude, 0.000001),
+      );
+      expect(camera.zoom, chosenZoom);
+    }
+
     final nav = tester.getRect(find.byType(AdaptiveNavigation));
     final pickup = find.byKey(const Key('pickup'));
     final destination = find.byKey(const Key('destination'));
@@ -58,6 +77,7 @@ void main() {
     expect(editing.width, before.width);
     expect(editing.height, inExclusiveRange(0, before.height));
     expect(tester.state(map), same(mapState));
+    expectCamera();
     expect(tester.getRect(destination).bottom, lessThanOrEqualTo(500));
     expect(tester.getRect(destination).top, greaterThanOrEqualTo(0));
     expect(find.byTooltip('Свернуть поиск'), findsOneWidget);
@@ -66,6 +86,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getRect(map), before);
     expect(tester.state(map), same(mapState));
+    expectCamera();
     expect(tester.getRect(destination).bottom, lessThanOrEqualTo(nav.top));
     expect(tester.takeException(), isNull);
   });
