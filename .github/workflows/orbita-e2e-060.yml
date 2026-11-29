@@ -13,6 +13,10 @@ on:
       - '.github/workflows/orbita-e2e-060.yml'
   workflow_dispatch:
     inputs:
+      verify_maps_only:
+        description: Проверить опубликованный тестовый шлюз карт без сборки APK
+        type: boolean
+        default: false
       verify_signing_only:
         description: Проверить тестовый ключ без сборки APK
         type: boolean
@@ -20,11 +24,23 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.verify_signing_only && 'orbita-test-signing' || 'orbita-e2e-060' }}-${{ github.ref }}
+  group: ${{ inputs.verify_maps_only && 'orbita-test-maps' || inputs.verify_signing_only && 'orbita-test-signing' || 'orbita-e2e-060' }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  maps-check:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_maps_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Проверить CORS маршрута и проверку JWT
+        env:
+          SUPABASE_TEST_PUBLISHABLE_KEY: ${{ vars.SUPABASE_TEST_PUBLISHABLE_KEY }}
+        run: node tools/check-test-maps.mjs
   integration-package:
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.verify_signing_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.verify_signing_only && !inputs.verify_maps_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -65,7 +81,7 @@ jobs:
           SUPABASE_TEST_PUBLISHABLE_KEY: ${{ vars.SUPABASE_TEST_PUBLISHABLE_KEY }}
         run: node apps/orbita_admin/deploy/check-data-api.mjs anonymous
   signing-check:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_signing_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_signing_only && !inputs.verify_maps_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -83,7 +99,7 @@ jobs:
           trap 'rm -f -- "$signing_file"' EXIT
           bash tool/prepare_test_signing.sh "$signing_file"
   sql:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_signing_only }}
+    if: ${{ !inputs.verify_signing_only && !inputs.verify_maps_only }}
     runs-on: ubuntu-24.04
     container: debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
     timeout-minutes: 10
@@ -124,7 +140,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   android:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_signing_only }}
+    if: ${{ !inputs.verify_signing_only && !inputs.verify_maps_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
