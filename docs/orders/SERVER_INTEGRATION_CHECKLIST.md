@@ -155,4 +155,4 @@ keytool -list -v -storetype JKS -keystore orbita-test.jks -alias orbita-test
 | `ORBITA_TEST_STORE_PASSWORD` | Пароль хранилища |
 | `ORBITA_TEST_KEY_PASSWORD` | Пароль ключа `orbita-test` |
 
-Передайте в чат только публичный SHA-256 из вывода `keytool -list -v`. После обновления `test-signing-cert.sha256` в рабочей ветке `codex/orbita-admin-mvp-20261128` выбрать эту ветку в `orbita-e2e-060.yml` и включить `verify_signing_only=true` перед запуском. Эта проверка не собирает APK.
+Передайте в чат только публичный SHA-256 из вывода `keytool -list -v`. После обновления `test-signing-cert.sha256` в рабочей ветке `codex/orbita-admin-mvp-20261128` выбрать эту ветку в `orbita-e2e-060.yml` и включить `verify_signing_only=true` перед запуском. Эта проверка не собирает APK. После успешной проверки запустить обычный интеграционный режим для `0.6.4+16`. Android принимает обновление поверх предыдущей установки при совпадении сертификата. Для установки поверх прежнего тестового `0.6.3+15` с другим сертификатом понадобится чистая установка после сохранения нужных локальных данных.
