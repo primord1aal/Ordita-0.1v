@@ -59,9 +59,23 @@ Services Apply №46189805485 завершён после ручного одо�
 
 Один SQL-кандидат `orbita_admin_mvp.sql` имеет SHA-256 `04a56cc8b5db4a3da6bb68acb19e02ac46ebfea3fb355a1a156b42236d8c6840`. В локальной репетиции PostgreSQL 17.12 пакет сохранил существующий заказ и оставил его цену пустой. Искусственная ошибка после SQL откатила создание таблицы тарифов и сохранила исходные строки. [SQL-кандидат](../../supabase/proposals/orbita_admin_mvp.sql)
 
-1. Для облачного Preview зафиксировать коммит и подключить новый пакет к защищённому исполнителю. На отдельном допуске снять зашифрованную копию в режиме чтения, восстановить изолированно, сверить историю и выполнить точный файл одной транзакцией. Сохранить результат Preview и SHA-256 копии. Существующие исполнители Trips и Services закреплены за своими пакетами.
-2. После отдельного допуска Apply выполнить тот же файл одной транзакцией с проверками схемы и истории внутри транзакции. Проверить сохранность заказов, пустую конфигурацию цен, доступ к тарифам только для администратора и запись дорожного расчёта только от `service_role`. В случае ошибки до commit транзакция должна откатиться. После публикации и появления гостевых заказов обратное изменение схемы требует отдельного плана сохранения данных.
-3. Разместить новую панель на закрытом хосте. Перед включением ставки за километр отдельно опубликовать обновлённый `orbita-maps`. После этого на тестовых данных проверить фиксированное направление без дорожного расчёта, обратное направление, обычный маршрут и сохранность цены существующего заказа при изменении тарифа. Для приёмки гостевых заказов нужны обновлённые приложения тестовых водителей.
+Preview запущен с защищённой ветки `codex/orbita-e2e-test-060` на коммите `6a0975bc87e279fe62955d43628281fc5c9806ff`. Workflow `orbita-admin-mvp-preview.yml` принимает только `operation=preview`. Он сверяет полные отпечатки предыдущих пакетов, две закреплённые операционные записи истории и каталог базы после Services. Планируемая запись `202611290003` создаётся только в изолированной копии в ходе репетиции. Задания `verify` и `entry` прошли. Задание `guarded` ждёт ручного одобрения владельца. [Verify](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46239126839) · [Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46239155220)
+
+| Область | Параметр | Значение |
+| --- | --- | --- |
+| Repository Variables | `ORBITA_DISPATCH_REPO_ENABLED` | `true` |
+| Environment Variables | `ORBITA_DISPATCH_CLOUD_ENABLED` | `true` |
+| Environment Variables | `ORBITA_DISPATCH_ALLOWED_SHA` | `6a0975bc87e279fe62955d43628281fc5c9806ff` |
+| Environment Variables | `ORBITA_DISPATCH_ALLOWED_OPERATION` | `preview` |
+| Environment Variables | `SUPABASE_TEST_PROJECT_REF` | `fjqghohhohgvwlmefdmo` |
+| Environment Variables | `SUPABASE_FORBIDDEN_PROJECT_REF` | `swrvjwlwxeaecdhnzkjv` |
+| Environment Variables | `ORBITA_TEST_DB_CA_PEM` | Настроенный PEM для подключения к тестовой БД |
+| Environment Secrets | `ORBITA_TEST_DB_PASSWORD` | Настроенный пароль тестовой БД |
+| Environment Secrets | `ORBITA_ORDERS_BACKUP_PASSPHRASE` | Отдельная настроенная фраза шифрования копии |
+
+Environment — `orbita-mobile-test-orders-migrations`. Сохранить существующие ограничения веток и подтвердить запуск вручную от `primord1aal`. `ORBITA_DISPATCH_CLOUD_ENABLED`, `ORBITA_DISPATCH_ALLOWED_SHA` и `ORBITA_DISPATCH_ALLOWED_OPERATION` должны быть только в Environment. [Настройки Environment](https://github.com/primord1aal/Ordita-0.1v/settings/environments)
+
+После успеха сверить `preview.json` и SHA-256 `snapshot.tar.gpg`. Apply требует отдельной подготовки исполнителя и допуска. После будущего Apply разместить обновлённую панель на закрытом хосте и опубликовать обновлённый `orbita-maps` отдельным действием перед включением ставки за километр. Для приёмки гостевых заказов нужны обновлённые приложения тестовых водителей.
 
 ## RuStore Push
 
@@ -84,6 +98,12 @@ Services Apply №46189805485 завершён после ручного одо�
 `pg_net` хранит расшифрованные заголовки в очереди до отправки. `pgsql-http` 1.7.0 записывает дополнительные заголовки на уровне DEBUG2 и следует перенаправлениям POST. Для периодического включения используется закрытый исполнитель с внешним хранилищем секретов. [Ограничение очереди pg_net](https://supabase.com/kb/troubleshooting/database-roles-can-read-request-headers-queued-by-pg_net-ad6357) · [Исходник pgsql-http](https://github.com/pramsey/pgsql-http/blob/v1.7.0/http.c)
 
 
+### Что осталось для RuStore Push
+
+1. Добавить публичный RuStore Project ID в репозиторную **Actions Variable** `ORBITA_RUSTORE_PUSH_PROJECT_ID`. В RuStore Console сверить привязку `ru.orbita.taxi.dev` к новому публичному SHA-256 после настройки подписи. [Actions Variables](https://github.com/primord1aal/Ordita-0.1v/settings/variables/actions) · [RuStore Console](https://console.rustore.ru/)
+2. В Edge Function Secrets тестового Supabase проверить наличие отдельного `ORBITA_PUSH_WORKER_KEY`. Если его нет, добавить случайный ключ из 32 или более печатных ASCII-символов без пробелов. Сохранить тот же ключ и допустимый JWT тестового проекта как `ORBITA_PUSH_WORKER_BEARER` в хранилище закрытого исполнителя. Владельцем уже заявлено добавление Project ID и S2S-токена в Supabase. [Edge Function Secrets](https://supabase.com/dashboard/project/fjqghohhohgvwlmefdmo/functions/secrets)
+3. Проверить `403` с допустимым JWT без ключа и `200` с нулевыми счётчиками при авторизованном вызове на пустой очереди. Доставка на телефон ждёт отдельно разрешённой сборки. [Команда для исполнителя](../../tools/push_delivery/invoke.mjs)
+
 ## Постоянная подпись тестового APK
 
 Для `ru.orbita.taxi.dev` был сгенерирован отдельный JKS с RSA 3072, псевдонимом `orbita-test` и отдельными паролями. SHA-256 публичного сертификата закреплён в `apps/orbita_mobile/android/test-signing-cert.sha256`. Workflow `orbita-e2e-060.yml` проверяет хеш сертификата до сборки и повторно через `apksigner` перед публикацией APK. Временный keystore хранится в `$RUNNER_TEMP` с правами `0600` и удаляется после шага. Тестовая конфигурация Gradle используется при `ORBITA_TEST_SIGNING_REQUIRED=true`. [Закреплённый отпечаток](../../apps/orbita_mobile/android/test-signing-cert.sha256) · [Workflow](../../.github/workflows/orbita-e2e-060.yml)
@@ -91,3 +111,24 @@ Services Apply №46189805485 завершён после ручного одо�
 В Actions Secrets репозитория нужны `ORBITA_TEST_KEYSTORE_B64`, `ORBITA_TEST_STORE_PASSWORD` и `ORBITA_TEST_KEY_PASSWORD`. GET публичного ключа с `Authorization: Bearer` через штатный HTTPS-прокси Codex вернул `403 Resource not accessible by integration`. GitHub указал требуемое для GET право `secrets=read`. Для загрузки через API требуется также право записи. Для продолжения нужен защищённый канал записи Actions Secrets. Проверка признаков наличия в отдельном Actions job подтвердила, что три секрета подписи недоступны проверочной ветке. [Проверка наличия](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46238370815) Исходный JKS недоступен, сборок с ним не выпускалось. После успешного GET владелец разрешил создать новый постоянный тестовый JKS, закрепить его отпечаток и хранить ключ и пароли в защищённом хранилище. [GitHub Actions Secrets](https://github.com/primord1aal/Ordita-0.1v/settings/secrets/actions)
 
 Запуск №46198790454 на `4d0c6da22b93a72e582a7c44120bfa40c2356752` с `verify_signing_only=true` пропустил задачи SQL и Android. Проверка остановилась с `Missing ORBITA_TEST_KEYSTORE_B64`. Повторять запуск после загрузки трёх секретов. Ранее локально проверены чтение сертификата, создание запроса на сертификат и отказ при отсутствующих данных, неверных паролях и другом сертификате. Для будущей сборки с RuStore передаётся `ORBITA_RUSTORE_PUSH_PROJECT_ID`. Чтение этой репозиторной переменной также вернуло `403`, поэтому её наличие не подтверждено. [Проверка CI](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46198790454)
+
+### Ручная настройка подписи владельцем
+
+Исходный JKS недоступен, APK с ним не выпускался. Создайте новый JKS на компьютере с JDK в закрытой папке вне Git. `keytool` запросит два пароля. Используйте разные пароли и сохраните их вместе с закрытой резервной копией JKS в защищённом хранилище.
+
+```bash
+umask 077
+keytool -genkeypair -storetype JKS -keystore orbita-test.jks -alias orbita-test \
+  -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Orbita Test"
+keytool -list -v -storetype JKS -keystore orbita-test.jks -alias orbita-test
+```
+
+В GitHub откройте **Settings → Secrets and variables → Actions → New repository secret** и внесите три секрета. Скопируйте JKS в буфер как одну строку Base64. В macOS используйте `openssl base64 -A -in orbita-test.jks | pbcopy`, в Linux с Wayland замените `pbcopy` на `wl-copy`. В PowerShell используйте `Set-Clipboard ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'orbita-test.jks').Path)))`. Очистите буфер после вставки. API Codex для этого не требуется. [GitHub Actions Secrets](https://github.com/primord1aal/Ordita-0.1v/settings/secrets/actions)
+
+| Секрет | Значение |
+| --- | --- |
+| `ORBITA_TEST_KEYSTORE_B64` | JKS в Base64 одной строкой |
+| `ORBITA_TEST_STORE_PASSWORD` | Пароль хранилища |
+| `ORBITA_TEST_KEY_PASSWORD` | Пароль ключа `orbita-test` |
+
+Передайте в чат только публичный SHA-256 из вывода `keytool -list -v`. После обновления `test-signing-cert.sha256` в рабочей ветке `codex/orbita-admin-mvp-20261128` выбрать эту ветку в `orbita-e2e-060.yml` и включить `verify_signing_only=true` перед запуском. Эта проверка не собирает APK.
