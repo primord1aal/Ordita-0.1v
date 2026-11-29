@@ -5,6 +5,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from tools.orders_migration.admission import GuardError
 from tools.orders_migration.local import Native
@@ -14,7 +15,7 @@ from tools.trips_migration.runner import execute
 from tools.trips_migration.tests.test_trips_admission import context
 
 from .packet import (
-    ACCEPTED_PREVIEW, CLOUD, LOCK, OPERATIONS, PACKET, PLAN, body, capture, catalogue_objects,
+    ACCEPTED_PREVIEW, CLOUD, LOCK, OPERATIONS, PACKET, PLAN, REJECTED_APPLY, body, capture, catalogue_objects,
     state_hash, validate_after, validate_preservation,
 )
 
@@ -68,6 +69,41 @@ class AdmissionTests(unittest.TestCase):
         with self.assertRaises(GuardError):
             PACKET.no_prior_apply([dict(id=9, event='workflow_dispatch',
                                         display_title=PACKET.title + 'apply @ ' + approved['sha'])], '10')
+
+    def test_only_known_preconnection_failure_can_be_followed_by_new_apply(self):
+        sha = REJECTED_APPLY['source_sha']
+        rejected = dict(
+            id=int(REJECTED_APPLY['run_id']), conclusion='failure', status='completed',
+            event='workflow_dispatch', run_attempt=1, head_sha=sha,
+            head_branch=CLOUD['branch'], path='.github/workflows/' + CLOUD['workflow'],
+            display_title=PACKET.title + 'apply @ ' + sha,
+        )
+        steps = {
+            'Независимая проверка допуска до использования секретов': 'failure',
+            'Закреплённый образ PostgreSQL': 'skipped',
+            'Одобренная операция и проверка результата': 'skipped',
+            'Сводка проверки после Apply': 'skipped',
+        }
+
+        def jobs(conclusions):
+            return {'jobs': [dict(
+                name='guarded', id=int(REJECTED_APPLY['job_id']), status='completed', conclusion='failure',
+                steps=[dict(name=name, conclusion=outcome) for name, outcome in conclusions.items()],
+            )]}
+
+        current = str(rejected['id'] + 10)
+        with patch('tools.admin_mvp_preview.packet.github',
+                   side_effect=[rejected, jobs(steps), {'total_count': 0}]):
+            PACKET.no_prior_apply([rejected], current)
+        cases = (
+            [dict(rejected, run_attempt=2)],
+            [rejected, jobs(dict(steps, **{'Одобренная операция и проверка результата': 'success'}))],
+            [rejected, jobs(steps), {'total_count': 1}],
+        )
+        for evidence in cases:
+            with self.subTest(evidence=evidence), patch('tools.admin_mvp_preview.packet.github',
+                                                       side_effect=evidence), self.assertRaises(GuardError):
+                PACKET.no_prior_apply([rejected], current)
 
 
 class PreviewTests(unittest.TestCase):

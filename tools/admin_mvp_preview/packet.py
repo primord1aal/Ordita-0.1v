@@ -5,6 +5,7 @@ from pathlib import Path
 
 from tools.maps_migration.atomic import literal
 from tools.maps_migration.backup import BackupPlan, PreviewPhase
+from tools.maps_migration.github_gate import github
 from tools.orders_migration.admission import GuardError
 from tools.orders_migration.catalog import (
     catalog_sql, client_safe_sql, dependency_sql, history_sql, quoted, reference as orders_reference,
@@ -30,6 +31,7 @@ NEW_RELATIONS = ('driver_contacts', 'guest_contacts', 'tariffs', 'fare_routes')
 HISTORY_COLUMNS = [('version', 'text'), ('statements', 'text[]'), ('name', 'text')]
 MANAGED_HISTORY_COLUMNS = [('created_by', 'text'), ('idempotency_key', 'text'), ('rollback', 'text[]')]
 ACCEPTED_PREVIEW = LOCK['accepted_preview']
+REJECTED_APPLY = LOCK['rejected_apply']
 
 
 def catalogue_objects(catalogue):
@@ -90,6 +92,36 @@ class AdminMvpAdmission(PacketAdmission):
         # The Apply executor lives on a new approved SHA. Bind the earlier receipt
         # to its original SHA without weakening the current checkout or approval.
         super().validate_preview(run, receipt, dict(c, sha=ACCEPTED_PREVIEW['source_sha']))
+
+    def no_prior_apply(self, runs, current):
+        rejected_id = REJECTED_APPLY['run_id']
+        super().no_prior_apply([run for run in runs if str(run['id']) != rejected_id], current)
+        if int(current) <= int(rejected_id):
+            return
+
+        base = f'repos/{self.cloud["repository"]}/actions/runs/{rejected_id}'
+        rejected = github(base)
+        require(str(rejected.get('id')) == rejected_id
+                and rejected.get('run_attempt') == 1 and rejected.get('event') == 'workflow_dispatch'
+                and rejected.get('status') == 'completed' and rejected.get('conclusion') == 'failure'
+                and rejected.get('head_sha') == REJECTED_APPLY['source_sha']
+                and rejected.get('head_branch') == self.cloud['branch']
+                and rejected.get('path') == '.github/workflows/' + self.cloud['workflow']
+                and rejected.get('display_title') == self.title + 'apply @ ' + REJECTED_APPLY['source_sha'],
+                'Previous Apply outcome requires read-only investigation.')
+
+        jobs = github(base + '/attempts/1/jobs')
+        guarded = [job for job in jobs['jobs'] if job['name'] == 'guarded']
+        require(len(guarded) == 1 and str(guarded[0]['id']) == REJECTED_APPLY['job_id']
+                and guarded[0]['status'] == 'completed' and guarded[0]['conclusion'] == 'failure',
+                'Previous Apply guarded job differs.')
+        steps = {step['name']: step['conclusion'] for step in guarded[0]['steps']}
+        require(steps.get('Независимая проверка допуска до использования секретов') == 'failure'
+                and steps.get('Закреплённый образ PostgreSQL') == 'skipped'
+                and steps.get('Одобренная операция и проверка результата') == 'skipped'
+                and steps.get('Сводка проверки после Apply') == 'skipped'
+                and github(base + '/artifacts')['total_count'] == 0,
+                'Previous Apply might have reached the database; no new Apply allowed.')
 
 
 PACKET = AdminMvpAdmission(LOCK, CLOUD, 'Орбита Admin MVP: ', 'admin-mvp', services.history, verify_packet)

@@ -9,6 +9,11 @@
     "source_sha": "51d83298a902b97b8d78ae7c328b8a1dc07c6105",
     "backup_sha256": "78d0e3fca0a16ab5b698168f8c664267d381b025a1f5dbafc8f96241f5754ac1"
   },
+  "rejected_apply": {
+    "run_id": "46244803842",
+    "source_sha": "b4bd19759132a2d3ef038ea380bfc4c3384b367d",
+    "job_id": "141289844430"
+  },
   "sources": [
     {
       "path": "supabase/proposals/orbita_admin_mvp.sql",
