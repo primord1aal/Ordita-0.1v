@@ -51,7 +51,7 @@ void main() {
       expect(find.byKey(const Key('theme-system')), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('permission-settings')));
       expect(find.byKey(const Key('permission-settings')), findsOneWidget);
-      await tester.pageBack();
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await scrollTo(tester, find.text('О приложении'));
       await tester.tap(find.text('О приложении'));
@@ -170,7 +170,12 @@ void main() {
           );
           expect(find.byKey(const Key('nav-0')).hitTestable(), findsNothing);
           tester.view.resetViewInsets();
-          await tester.tap(find.byTooltip('Свернуть поиск'));
+          await tester.pumpAndSettle();
+          final collapse = find.byTooltip('Свернуть поиск');
+          await tester.ensureVisible(collapse);
+          await tester.pumpAndSettle();
+          expect(collapse.hitTestable(), findsOneWidget);
+          await tester.tap(collapse);
           await tester.pumpAndSettle();
           expect(tester.getRect(map), beforeMap);
           expect(tester.state(map), same(mapState));
