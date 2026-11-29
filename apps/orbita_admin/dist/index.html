@@ -132,6 +132,10 @@
           <p>Оставьте поле пустым, если цена за километр ещё не согласована.</p>
           <div id="tariff-zones" class="phone-form"></div>
           <button id="add-zone" class="button secondary" type="button">Добавить населённый пункт</button>
+          <h3>Фиксированные цены направлений</h3>
+          <p>Цена направления заменяет расчёт по зонам и километрам. Обратное направление задаётся отдельно.</p>
+          <div id="tariff-directions" class="phone-form"></div>
+          <button id="add-direction" class="button secondary" type="button">Добавить направление</button>
           <div class="table-actions">
             <button id="save-tariffs" class="button primary" type="submit">Сохранить тарифы</button>
             <button id="close-tariffs" class="button secondary" type="button">Закрыть</button>
@@ -153,6 +157,18 @@
             <label>Восточная долгота <input name="east" type="number" min="-180" max="180" step="any" required></label>
           </div>
           <button class="button secondary" type="button">Удалить зону</button>
+        </fieldset>
+      </template>
+
+      <template id="tariff-direction-template">
+        <fieldset>
+          <legend>Направление</legend>
+          <label>Откуда <select name="pickup" required></select></label>
+          <label>Куда <select name="destination" required></select></label>
+          <label>Фиксированная цена, ₽
+            <input name="price" type="number" min="0.01" max="100000" step="0.01" inputmode="decimal" required>
+          </label>
+          <button class="button secondary" type="button">Удалить направление</button>
         </fieldset>
       </template>
 

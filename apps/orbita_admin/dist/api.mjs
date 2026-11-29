@@ -126,13 +126,26 @@ function validPhone(phone) {
 
 function validTariffs(value) {
   const amount = (number, maximum) => Number.isInteger(number) && number > 0 && number <= maximum;
-  return value && Number.isInteger(value.revision) && value.revision >= 0 &&
+  if (!(value && Number.isInteger(value.revision) && value.revision >= 0 &&
     (value.outside_kopecks_per_km === null || amount(value.outside_kopecks_per_km, 1000000)) &&
     Array.isArray(value.zones) && value.zones.length <= 20 && value.zones.every(zone =>
       zone && boundedText(zone.name, 80) && zone.name.trim() !== '' && amount(zone.price_kopecks, 10000000) &&
       [zone.south, zone.north, zone.west, zone.east].every(Number.isFinite) &&
       zone.south >= -90 && zone.south < zone.north && zone.north <= 90 &&
-      zone.west >= -180 && zone.west < zone.east && zone.east <= 180);
+      zone.west >= -180 && zone.west < zone.east && zone.east <= 180))) return false;
+  const names = new Set(value.zones.map(zone => zone.name));
+  const directions = value.directions === undefined ? [] : value.directions;
+  const pairs = new Set();
+  return Array.isArray(directions) && directions.length <= 380 && directions.every(direction => {
+    if (!direction || !names.has(direction.pickup_zone) || !names.has(direction.destination_zone) ||
+        direction.pickup_zone === direction.destination_zone || !amount(direction.price_kopecks, 10000000)) {
+      return false;
+    }
+    const pair = JSON.stringify([direction.pickup_zone, direction.destination_zone]);
+    if (pairs.has(pair)) return false;
+    pairs.add(pair);
+    return true;
+  });
 }
 
 async function readJson(response) {
@@ -288,7 +301,7 @@ export function createAdminApi(publishableKey, fetcher = globalThis.fetch) {
       if (!validTariffs(tariffs)) throw new AdminApiError('invalid-input');
       const result = await rpc('save_tariffs', {
         p_revision: tariffs.revision, p_zones: tariffs.zones,
-        p_outside_kopecks_per_km: tariffs.outside_kopecks_per_km,
+        p_outside_kopecks_per_km: tariffs.outside_kopecks_per_km, p_directions: tariffs.directions ?? [],
       }, token, signal);
       if (!validTariffs(result)) throw new AdminApiError('invalid-response');
       return result;

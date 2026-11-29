@@ -187,19 +187,23 @@ test('phone order requests a trusted route only after the server requires one', 
   assert.deepEqual(requests[0], requests[2]);
 });
 
-test('tariff update uses integer kopecks and the revision from the panel', async () => {
+test('tariff update sends fixed directions and rejects duplicate or unknown pairs', async () => {
+  const chik = { name: 'Чик', price_kopecks: 13000, south: 54.9, north: 55.1, west: 82.4, east: 82.5 };
+  const prokudskoe = { ...chik, name: 'Прокудское', west: 82.6, east: 82.7 };
+  const direction = { pickup_zone: 'Чик', destination_zone: 'Прокудское', price_kopecks: 18000 };
   const config = {
-    revision: 2, outside_kopecks_per_km: 1500,
-    zones: [{ name: 'Чик', price_kopecks: 13000, south: 54.9, north: 55.1, west: 82.4, east: 82.5 }],
+    revision: 2, outside_kopecks_per_km: 1500, zones: [chik, prokudskoe], directions: [direction],
   };
   const client = createAdminApi(key, async (url, init) => {
     assert.equal(url, project + '/rest/v1/rpc/save_tariffs');
     assert.deepEqual(JSON.parse(init.body), {
-      p_revision: 2, p_zones: config.zones, p_outside_kopecks_per_km: 1500,
+      p_revision: 2, p_zones: config.zones, p_outside_kopecks_per_km: 1500, p_directions: [direction],
     });
     return Response.json({ ...config, revision: 3 });
   });
   assert.equal((await client.saveTariffs(token, config)).revision, 3);
-  await assert.rejects(client.saveTariffs(token, { ...config, outside_kopecks_per_km: 10.5 }),
-    { kind: 'invalid-input' });
+  for (const directions of [[direction, direction], [{ ...direction, destination_zone: 'Чик' }],
+    [{ ...direction, pickup_zone: 'Другая зона' }], [{ ...direction, price_kopecks: 10.5 }]]) {
+    await assert.rejects(client.saveTariffs(token, { ...config, directions }), { kind: 'invalid-input' });
+  }
 });

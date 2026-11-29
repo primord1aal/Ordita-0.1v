@@ -43,6 +43,7 @@ const guestChoice = element('phone-guest');
 const vehicleForm = element('vehicle-form');
 const tariffsForm = element('tariffs-form');
 const tariffZones = element('tariff-zones');
+const tariffDirections = element('tariff-directions');
 
 let api;
 let token = null;
@@ -52,6 +53,7 @@ let phoneIntent = null;
 let restrictionIntent = null;
 let vehicleEdit = null;
 let tariffRevision = null;
+let tariffZoneId = 0;
 
 function message(text, error = false) {
   status.textContent = text;
@@ -411,6 +413,7 @@ function closeTariffs() {
   tariffRevision = null;
   tariffsForm.reset();
   tariffZones.replaceChildren();
+  tariffDirections.replaceChildren();
   element('tariffs-panel').hidden = true;
 }
 
@@ -418,8 +421,26 @@ function updateZoneLimit() {
   element('add-zone').disabled = tariffZones.childElementCount >= 20;
 }
 
+function namedZones() {
+  return new Map(Array.from(tariffZones.children, fields => [
+    fields.dataset.zoneId, fields.querySelector('[name=name]').value.trim(),
+  ]).filter(([, name]) => name !== ''));
+}
+
+function updateDirections(zones = namedZones()) {
+  element('add-direction').disabled = new Set(zones.values()).size < 2 ||
+    tariffDirections.childElementCount >= 380;
+  for (const select of tariffDirections.querySelectorAll('select')) {
+    const selected = select.value;
+    select.replaceChildren(new Option('Выберите населённый пункт', ''));
+    for (const [id, name] of zones) select.add(new Option(name, id));
+    select.value = zones.has(selected) ? selected : '';
+  }
+}
+
 function addZone(zone) {
   const fields = element('tariff-zone-template').content.firstElementChild.cloneNode(true);
+  fields.dataset.zoneId = String(++tariffZoneId);
   if (zone) {
     fields.querySelector('[name=name]').value = zone.name;
     fields.querySelector('[name=price]').value = zone.price_kopecks / 100;
@@ -428,9 +449,29 @@ function addZone(zone) {
   fields.querySelector('button').addEventListener('click', () => {
     fields.remove();
     updateZoneLimit();
+    updateDirections();
   });
+  fields.querySelector('[name=name]').addEventListener('input', () => updateDirections());
   tariffZones.append(fields);
   updateZoneLimit();
+  return fields;
+}
+
+function addDirection(direction) {
+  const fields = element('tariff-direction-template').content.firstElementChild.cloneNode(true);
+  const zones = namedZones();
+  tariffDirections.append(fields);
+  updateDirections(zones);
+  if (direction) {
+    const ids = new Map(Array.from(zones, ([id, name]) => [name, id]));
+    fields.querySelector('[name=pickup]').value = ids.get(direction.pickup_zone) ?? '';
+    fields.querySelector('[name=destination]').value = ids.get(direction.destination_zone) ?? '';
+    fields.querySelector('[name=price]').value = direction.price_kopecks / 100;
+  }
+  fields.querySelector('button').addEventListener('click', () => {
+    fields.remove();
+    updateDirections();
+  });
   return fields;
 }
 
@@ -439,7 +480,9 @@ element('edit-tariffs').addEventListener('click', () => {
   if (!tariffs || request || tariffRevision !== null) return;
   tariffRevision = tariffs.revision;
   for (const zone of tariffs.zones) addZone(zone);
+  for (const direction of tariffs.directions ?? []) addDirection(direction);
   updateZoneLimit();
+  updateDirections();
   element('outside-price').value = tariffs.outside_kopecks_per_km === null
     ? '' : tariffs.outside_kopecks_per_km / 100;
   element('tariffs-panel').hidden = false;
@@ -448,6 +491,7 @@ element('edit-tariffs').addEventListener('click', () => {
 });
 
 element('add-zone').addEventListener('click', () => addZone().querySelector('input').focus());
+element('add-direction').addEventListener('click', () => addDirection().querySelector('select').focus());
 element('close-tariffs').addEventListener('click', () => {
   closeTariffs();
   element('edit-tariffs').focus();
@@ -465,7 +509,13 @@ tariffsForm.addEventListener('submit', event => {
       ...Object.fromEntries(zoneBounds.map(key => [key, input(key).valueAsNumber])),
     };
   });
-  const value = { revision: tariffRevision, zones,
+  const zonesById = namedZones();
+  const directions = Array.from(tariffDirections.children, fields => ({
+    pickup_zone: zonesById.get(fields.querySelector('[name=pickup]').value),
+    destination_zone: zonesById.get(fields.querySelector('[name=destination]').value),
+    price_kopecks: Math.round(fields.querySelector('[name=price]').valueAsNumber * 100),
+  }));
+  const value = { revision: tariffRevision, zones, directions,
     outside_kopecks_per_km: outside.value ? Math.round(outside.valueAsNumber * 100) : null };
   void mutate(
     (accessToken, signal) => api.saveTariffs(accessToken, value, signal),
@@ -473,8 +523,9 @@ tariffsForm.addEventListener('submit', event => {
       closeTariffs();
       message('Тарифы сохранены для новых заказов.');
     },
-    error => message(error.status === 409 ? 'Тарифы изменились. Откройте их заново.' :
-      error.status === 400 || error.kind === 'invalid-input' ? 'Проверьте цены и границы. Зоны не должны пересекаться.' :
+    error => message(error.status === 409 ? 'Тарифы изменились. Обновите данные и откройте их заново.' :
+      error.status === 400 || error.kind === 'invalid-input'
+        ? 'Проверьте цены, границы зон и направления. Каждое направление между двумя разными зонами задаётся один раз.' :
         'Сервер не подтвердил изменение тарифов. Повторите сохранение.', true),
   );
 });

@@ -141,7 +141,7 @@ class AdminMvpTests(unittest.TestCase):
              'west': 82.03, 'east': 82.05},
         ]
         make_tariffs = lambda revision, values, rate: (
-            f"select orbita_admin_api.save_tariffs({revision},{base.point_sql(values)},{rate});"
+            f"select orbita_admin_api.save_tariffs({revision},{base.point_sql(values)},{rate},'[]');"
         )
         self.call(make_tariffs(0, zones, 1000), actor=base.D, error='ORB_ADMIN_FORBIDDEN')
         self.call(make_tariffs(0, [zones[0], {**zones[1], 'west': 82}], 1000),
@@ -187,7 +187,7 @@ class AdminMvpTests(unittest.TestCase):
         zone = {'name': 'Чик', 'price_kopecks': 13000, 'south': 54.9, 'north': 55.1,
                 'west': 82.4, 'east': 82.5}
         unpriced = self.call(self.guest_sql(uuid.uuid4(), number=DRIVER))['order_id']
-        self.call(f"select orbita_admin_api.save_tariffs(0,{base.point_sql([zone])},null);")
+        self.call(f"select orbita_admin_api.save_tariffs(0,{base.point_sql([zone])},null,'[]');")
         within = self.call(self.guest_sql(uuid.uuid4()))['order_id']
         outside = self.call(self.guest_sql(uuid.uuid4(), number='+79000000003',
                                           destination={**base.DESTINATION, 'longitude': 82.6}))['order_id']
@@ -195,3 +195,54 @@ class AdminMvpTests(unittest.TestCase):
         fares = {order['id']: order['fare_kopecks'] for order in snapshot['active_orders']}
         self.assertEqual(fares, {unpriced: None, within: 13000, outside: None})
         self.call('select * from orbita_admin_private.tariffs;', actor=base.D, error='permission denied')
+
+    def test_fixed_direction_precedes_route_and_preserves_existing_order_price(self):
+        pickup = {'address': 'Чик, Учебная', 'latitude': 55, 'longitude': 82}
+        destination = {'address': 'Прокудское, Учебная', 'latitude': 55, 'longitude': 82.04}
+        zones = [
+            {'name': 'Чик', 'price_kopecks': 15000, 'south': 54.99, 'north': 55.01,
+             'west': 81.99, 'east': 82.01},
+            {'name': 'Прокудское', 'price_kopecks': 20000, 'south': 54.99, 'north': 55.01,
+             'west': 82.03, 'east': 82.05},
+        ]
+        direction = {'pickup_zone': 'Чик', 'destination_zone': 'Прокудское',
+                     'price_kopecks': 31000}
+        reverse = {'pickup_zone': 'Прокудское', 'destination_zone': 'Чик',
+                   'price_kopecks': 32000}
+
+        def save(revision, directions, error=None):
+            return self.call(
+                f"select orbita_admin_api.save_tariffs({revision},{base.point_sql(zones)},1000,"
+                f"{base.point_sql(directions)});", error=error,
+            )
+
+        save(0, [direction, direction], error='ORB_TARIFF_DIRECTION_INVALID')
+        save(0, [{**direction, 'destination_zone': 'Чик'}], error='ORB_TARIFF_DIRECTION_INVALID')
+        save(0, [{**direction, 'destination_zone': 'Другая зона'}], error='ORB_TARIFF_DIRECTION_INVALID')
+        save(0, [{**direction, 'price_kopecks': 10.5}], error='ORB_TARIFF_DIRECTION_INVALID')
+        self.assertEqual(save(0, [direction])['revision'], 1)
+
+        request = uuid.uuid4()
+        def guest(identifier, number, origin, target):
+            return (
+                f"select orbita_admin_api.create_guest_order('{identifier}', '{number}',"
+                f"{base.point_sql(origin)}, {base.point_sql(target)});"
+            )
+        original = guest(request, GUEST, pickup, destination)
+        first = self.call(original)
+        mobile = self.rpc('create', {'request_id': str(uuid.uuid4()), 'pickup': pickup,
+                                     'destination': destination})['order']
+        self.assertEqual(mobile['fare_kopecks'], 31000)
+        backward = guest(uuid.uuid4(), DRIVER, destination, pickup)
+        self.call(backward, error='ORB_FARE_ROUTE_REQUIRED')
+        self.assertEqual(save(1, [reverse, direction])['revision'], 2)
+        self.assertEqual(save(1, [direction, reverse])['revision'], 2)
+        second = self.call(backward)
+        save(1, [direction], error='ORB_TARIFF_CHANGED')
+        self.assertEqual(save(2, [])['directions'], [])
+        self.assertEqual(self.call(original), first)
+        self.call(guest(uuid.uuid4(), '+79000000003', pickup, destination),
+                  error='ORB_FARE_ROUTE_REQUIRED')
+        snapshot = self.call('select orbita_admin_api.snapshot();')
+        fares = {order['id']: order['fare_kopecks'] for order in snapshot['active_orders']}
+        self.assertEqual(fares, {first['order_id']: 31000, second['order_id']: 32000, mobile['id']: 31000})

@@ -31,6 +31,7 @@ create table orbita_admin_private.tariffs (
   singleton boolean primary key default true check (singleton),
   revision integer not null default 0,
   zones jsonb not null default '[]',
+  directions jsonb not null default '[]',
   outside_kopecks_per_km integer check (outside_kopecks_per_km between 1 and 1000000)
 );
 insert into orbita_admin_private.tariffs default values;
@@ -120,6 +121,13 @@ returns numeric language sql immutable set search_path = '' as $$
   from weighted
 $$;
 
+create function orbita_admin_private.tariff_zone(p_zones jsonb, p_point numeric[])
+returns jsonb language sql immutable set search_path = '' as $$
+  select zone from jsonb_array_elements(p_zones) as zones(zone)
+  where p_point[1] between (zone->>'south')::numeric and (zone->>'north')::numeric
+    and p_point[2] between (zone->>'west')::numeric and (zone->>'east')::numeric
+$$;
+
 create function orbita_admin_private.capture_fare() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -127,8 +135,9 @@ declare
   v_route orbita_admin_private.fare_routes;
   v_pickup numeric[];
   v_destination numeric[];
+  v_pickup_zone jsonb;
+  v_destination_zone jsonb;
   v_base integer;
-  v_same_zone boolean;
 begin
   select * into strict v_settings from orbita_admin_private.tariffs;
   new.fare_kopecks := null;
@@ -137,16 +146,17 @@ begin
   end if;
   v_pickup := array[(new.pickup->>'latitude')::numeric, (new.pickup->>'longitude')::numeric];
   v_destination := array[(new.destination->>'latitude')::numeric, (new.destination->>'longitude')::numeric];
-  select z.price_kopecks,
-    v_pickup[1] between z.south and z.north and v_pickup[2] between z.west and z.east
-      and v_destination[1] between z.south and z.north and v_destination[2] between z.west and z.east
-  into v_base, v_same_zone
-  from jsonb_to_recordset(v_settings.zones)
-    as z(south numeric, north numeric, west numeric, east numeric, price_kopecks integer)
-  where (v_pickup[1] between z.south and z.north and v_pickup[2] between z.west and z.east)
-     or (v_destination[1] between z.south and z.north and v_destination[2] between z.west and z.east)
-  order by (v_pickup[1] between z.south and z.north and v_pickup[2] between z.west and z.east) desc
-  limit 1;
+  v_pickup_zone := orbita_admin_private.tariff_zone(v_settings.zones, v_pickup);
+  v_destination_zone := orbita_admin_private.tariff_zone(v_settings.zones, v_destination);
+  select d.price_kopecks into new.fare_kopecks
+  from jsonb_to_recordset(v_settings.directions)
+    as d(pickup_zone text, destination_zone text, price_kopecks integer)
+  where d.pickup_zone = v_pickup_zone->>'name' and d.destination_zone = v_destination_zone->>'name';
+  if found then
+    return new;
+  end if;
+
+  v_base := (coalesce(v_pickup_zone, v_destination_zone)->>'price_kopecks')::integer;
   if v_settings.outside_kopecks_per_km is not null then
     select * into v_route from orbita_admin_private.fare_routes
     where actor = auth.uid() and waypoints = v_pickup || v_destination
@@ -156,7 +166,7 @@ begin
     end if;
     new.fare_kopecks := nullif(round(coalesce(v_base,0) +
       v_route.outside_meters * v_settings.outside_kopecks_per_km / 1000),0);
-  elsif v_same_zone then
+  elsif v_pickup_zone->>'name' = v_destination_zone->>'name' then
     new.fare_kopecks := v_base;
   end if;
   return new;
@@ -270,19 +280,21 @@ alter table orbita_admin_private.operation_audit add constraint operation_audit_
 );
 
 create function orbita_admin_private.save_tariffs(
-  p_revision integer, p_zones jsonb, p_outside_kopecks_per_km integer
+  p_revision integer, p_zones jsonb, p_outside_kopecks_per_km integer, p_directions jsonb
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_actor uuid;
   v_current orbita_admin_private.tariffs;
   v_zones jsonb;
+  v_directions jsonb;
 begin
   perform orbita_mobile_private.lock_access();
   v_actor := orbita_admin_private.admin_actor();
-  if jsonb_typeof(p_zones) is distinct from 'array' then
+  if jsonb_typeof(p_zones) is distinct from 'array'
+     or jsonb_typeof(p_directions) is distinct from 'array' then
     raise exception using errcode = '22023', message = 'ORB_TARIFF_INVALID';
   end if;
-  if jsonb_array_length(p_zones) > 20 then
+  if jsonb_array_length(p_zones) > 20 or jsonb_array_length(p_directions) > 380 then
     raise exception using errcode = '22023', message = 'ORB_TARIFF_INVALID';
   end if;
   if exists (
@@ -321,19 +333,51 @@ begin
     raise exception using errcode = '22023', message = 'ORB_TARIFF_OVERLAP';
   end if;
 
-  select coalesce(jsonb_agg(to_jsonb(z) order by lower(z.name)), '[]') into v_zones
+  select coalesce(jsonb_agg(jsonb_set(to_jsonb(z), '{name}', to_jsonb(btrim(z.name)))
+    order by lower(btrim(z.name))), '[]') into v_zones
   from jsonb_to_recordset(p_zones) as z(
     name text, price_kopecks integer, south numeric, north numeric, west numeric, east numeric
   );
+  if exists (
+    select 1 from jsonb_array_elements(p_directions) as item(d)
+    where jsonb_typeof(d->'pickup_zone') is distinct from 'string'
+       or jsonb_typeof(d->'destination_zone') is distinct from 'string'
+       or jsonb_typeof(d->'price_kopecks') is distinct from 'number'
+  ) then
+    raise exception using errcode = '22023', message = 'ORB_TARIFF_DIRECTION_INVALID';
+  end if;
+  if exists (
+    with names as (select zone->>'name' as name from jsonb_array_elements(v_zones) as zones(zone))
+    select 1 from jsonb_to_recordset(p_directions) as d(
+      pickup_zone text, destination_zone text, price_kopecks numeric
+    )
+    where d.pickup_zone = d.destination_zone
+       or not exists (select 1 from names where name = d.pickup_zone)
+       or not exists (select 1 from names where name = d.destination_zone)
+       or d.price_kopecks not between 1 and 10000000
+       or d.price_kopecks <> trunc(d.price_kopecks)
+  ) or exists (
+    select 1 from jsonb_array_elements(p_directions) as item(d)
+    group by d->>'pickup_zone', d->>'destination_zone' having count(*) > 1
+  ) then
+    raise exception using errcode = '22023', message = 'ORB_TARIFF_DIRECTION_INVALID';
+  end if;
+  select coalesce(jsonb_agg(to_jsonb(d) order by d.pickup_zone, d.destination_zone), '[]')
+  into v_directions from jsonb_to_recordset(p_directions) as d(
+    pickup_zone text, destination_zone text, price_kopecks integer
+  );
+
   select * into strict v_current from orbita_admin_private.tariffs;
-  if v_current.zones = v_zones and v_current.outside_kopecks_per_km is not distinct from p_outside_kopecks_per_km then
+  if v_current.zones = v_zones and v_current.directions = v_directions
+     and v_current.outside_kopecks_per_km is not distinct from p_outside_kopecks_per_km then
     return to_jsonb(v_current) - 'singleton';
   end if;
   if v_current.revision is distinct from p_revision then
     raise exception using errcode = '23505', message = 'ORB_TARIFF_CHANGED';
   end if;
   update orbita_admin_private.tariffs
-    set revision = revision + 1, zones = v_zones, outside_kopecks_per_km = p_outside_kopecks_per_km
+    set revision = revision + 1, zones = v_zones, directions = v_directions,
+        outside_kopecks_per_km = p_outside_kopecks_per_km
     returning * into v_current;
   insert into orbita_admin_private.operation_audit (actor_id, request_id, action, target_id)
   values (v_actor, gen_random_uuid(), 'tariffs_updated', v_actor);
@@ -341,9 +385,11 @@ begin
 end;
 $$;
 
-create function orbita_admin_api.save_tariffs(p_revision integer, p_zones jsonb, p_outside_kopecks_per_km integer)
+create function orbita_admin_api.save_tariffs(
+  p_revision integer, p_zones jsonb, p_outside_kopecks_per_km integer, p_directions jsonb
+)
 returns jsonb language sql security invoker set search_path = '' as $$
-  select orbita_admin_private.save_tariffs(p_revision, p_zones, p_outside_kopecks_per_km)
+  select orbita_admin_private.save_tariffs(p_revision, p_zones, p_outside_kopecks_per_km, p_directions)
 $$;
 
 create function orbita_admin_private.save_vehicle(
@@ -475,7 +521,8 @@ to authenticated;
 
 revoke all on function orbita_admin_private.outside_fraction(numeric,numeric,numeric,numeric,jsonb),
   orbita_admin_private.outside_meters(jsonb,numeric,jsonb),
-  orbita_admin_private.save_tariffs(integer,jsonb,integer), orbita_admin_api.save_tariffs(integer,jsonb,integer)
+  orbita_admin_private.tariff_zone(jsonb,numeric[]),
+  orbita_admin_private.save_tariffs(integer,jsonb,integer,jsonb), orbita_admin_api.save_tariffs(integer,jsonb,integer,jsonb)
 from public, anon, authenticated, service_role;
-grant execute on function orbita_admin_private.save_tariffs(integer,jsonb,integer),
-  orbita_admin_api.save_tariffs(integer,jsonb,integer) to authenticated;
+grant execute on function orbita_admin_private.save_tariffs(integer,jsonb,integer,jsonb),
+  orbita_admin_api.save_tariffs(integer,jsonb,integer,jsonb) to authenticated;
