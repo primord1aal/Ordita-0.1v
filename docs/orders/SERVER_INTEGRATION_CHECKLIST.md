@@ -61,13 +61,15 @@ Services Apply №46189805485 завершён после ручного одо�
 
 Первый Preview №46239155220 на SHA `6a0975bc87e279fe62955d43628281fc5c9806ff` остановился на `SOURCE_BASELINE` после проверки подключения в режиме чтения. Артефакты копии и Preview не созданы. Список миграций по-прежнему содержит восемь прежних записей. Общий код `UNKNOWN_PRIVATE_ERROR` не показал, какая проверка исходного состояния не прошла. [Первый Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46239155220)
 
-Новый Preview №46242498200 запущен с защищённой ветки `codex/orbita-e2e-test-060` на SHA `eb66121098e33e77f06111d58ce2d147f056a9b9`. SHA-256 SQL и механизм допуска сохранены. Задания `verify` и `entry` прошли, `guarded` ждёт ручного одобрения владельца. В случае расхождения workflow укажет проверку истории, каталога или прав и, при необходимости, названия затронутых объектов, закреплённых в репозитории. Значения данных, тексты функций и неизвестные имена объектов в журнал не выводятся. Запись `202611290003` может появиться только в изолированной копии. [Новый Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46242498200)
+Диагностический Preview №46242498200 выявил `MIGRATION_TABLE_CATALOGUE`. Метаданные Supabase подтвердили служебные поля `created_by text`, `idempotency_key text` и `rollback text[]` сверх трёх прежних столбцов. Исполнитель принимает обе проверенные схемы таблицы, сверяет владельца, первичный ключ и клиентские права. Отпечаток истории включает служебные значения существующих записей. В пяти локальных проверках подтверждены восстановление актуальной схемы таблицы, откат при изменении служебных данных и отказ при дополнительных клиентских правах. [Диагностический Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46242498200)
+
+Исправленный Preview №46243363224 запущен с защищённой ветки `codex/orbita-e2e-test-060` на SHA `51d83298a902b97b8d78ae7c328b8a1dc07c6105`. SHA-256 SQL прежний. Запись `202611290003` создаётся только в изолированной копии. [Исправленный Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46243363224)
 
 | Область | Параметр | Значение |
 | --- | --- | --- |
 | Repository Variables | `ORBITA_DISPATCH_REPO_ENABLED` | `true` |
 | Environment Variables | `ORBITA_DISPATCH_CLOUD_ENABLED` | `true` |
-| Environment Variables | `ORBITA_DISPATCH_ALLOWED_SHA` | `eb66121098e33e77f06111d58ce2d147f056a9b9` |
+| Environment Variables | `ORBITA_DISPATCH_ALLOWED_SHA` | `51d83298a902b97b8d78ae7c328b8a1dc07c6105` |
 | Environment Variables | `ORBITA_DISPATCH_ALLOWED_OPERATION` | `preview` |
 | Environment Variables | `SUPABASE_TEST_PROJECT_REF` | `fjqghohhohgvwlmefdmo` |
 | Environment Variables | `SUPABASE_FORBIDDEN_PROJECT_REF` | `swrvjwlwxeaecdhnzkjv` |
