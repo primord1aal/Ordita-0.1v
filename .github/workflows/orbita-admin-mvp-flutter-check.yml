@@ -1,7 +1,8 @@
-name: Orbita dispatcher Flutter check
+name: Orbita Glass regression test audit
 on:
   push:
     branches: [codex/orbita-admin-mvp-flutter-check]
+    paths: ['.github/workflows/orbita-admin-mvp-flutter-check.yml']
 permissions:
   contents: read
 jobs:
@@ -14,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: b30fd0ac36f4f58dde57d48552113f74224a5ffc
           persist-credentials: false
       - name: Install pinned Flutter
         run: |
@@ -21,36 +23,59 @@ jobs:
           git clone --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$sdk_dir"
           test "$(git -C "$sdk_dir" rev-parse HEAD)" = c197ca5199e9ee5661e865596c9c07294dfab51c
           echo "$sdk_dir/bin" >> "$GITHUB_PATH"
-      - name: Resolve Flutter dependencies
+          "$sdk_dir/bin/flutter" config --no-analytics
+          "$sdk_dir/bin/flutter" precache --linux
+          "$sdk_dir/bin/flutter" pub get --enforce-lockfile
+      - name: Analyze and run changed suites offline
         run: |
-          flutter config --no-analytics
-          flutter precache --linux
-          flutter pub get --enforce-lockfile
-      - name: Format changed files
+          dart format test
+          git diff --exit-code -- test
+          flutter analyze --fatal-infos --no-pub
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            exec runuser -u "$1" -- "$2" test --no-pub --reporter expanded               test/auth_navigation_test.dart test/block4_matrix_test.dart test/layout_settings_regression_test.dart               test/map_interactions_test.dart test/theme_settings_test.dart test/widget_test.dart
+          ' _ "$(id -un)" "$(command -v flutter)"
+      - name: Confirm two deliberately injected regressions are caught
         run: |
-          dart format lib/src/orders/dispatch_controller.dart lib/src/orders/order_models.dart lib/src/screens/passenger_screen.dart test/dispatch_controller_test.dart
-          if [ -n "$(git diff --name-only)" ]; then
-            diagnostic="$(git diff --unified=2 | tail -75)"
-            diagnostic="${diagnostic//%/%25}"
-            diagnostic="${diagnostic//$'\n'/%0A}"
-            printf '::error::%s\n' "$diagnostic"
-            exit 1
-          fi
-      - name: Analyze Flutter
-        run: |
-          if ! flutter analyze --fatal-infos --no-pub > "$RUNNER_TEMP/analysis.txt" 2>&1; then
-            diagnostic="$(tail -30 "$RUNNER_TEMP/analysis.txt")"
-            diagnostic="${diagnostic//%/%25}"
-            diagnostic="${diagnostic//$'\n'/%0A}"
-            printf '::error::%s\n' "$diagnostic"
-            exit 1
-          fi
-      - name: Test dispatch without Android
-        run: |
-          if ! flutter test --no-pub --reporter expanded test/dispatch_controller_test.dart test/trip_location_test.dart > "$RUNNER_TEMP/tests.txt" 2>&1; then
-            diagnostic="$(tail -45 "$RUNNER_TEMP/tests.txt")"
-            diagnostic="${diagnostic//%/%25}"
-            diagnostic="${diagnostic//$'\n'/%0A}"
-            printf '::error::%s\n' "$diagnostic"
-            exit 1
-          fi
+          cat > "$RUNNER_TEMP/mutations.py" <<'PY'
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          sdk = sys.argv[1]
+          candidates = [
+              ("lib/src/screens/trip_history_screen.dart",
+               "Text('Поездки', style: theme.textTheme.headlineMedium)",
+               "Text('Учебная подмена заголовка', style: theme.textTheme.headlineMedium)",
+               "test/widget_test.dart", "Пассажир: два адреса", "Found 0 widgets"),
+              ("lib/src/ui/orbita_map.dart",
+               "    super.didUpdateWidget(oldWidget);",
+               """    super.didUpdateWidget(oldWidget);
+              if (_ready && widget.height != oldWidget.height) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _focus(widget.initialCenter, zoom: widget.initialZoom);
+                });
+              }""",
+               "test/map_interactions_test.dart", "Tecno: карта", "expectCamera"),
+          ]
+          for file, old, new, suite, name, evidence in candidates:
+              path = Path(file)
+              original = path.read_text()
+              assert original.count(old) == 1, file
+              try:
+                  path.write_text(original.replace(old, new))
+                  result = subprocess.run([sdk, "test", "--no-pub", "--reporter", "expanded",
+                                           "--plain-name", name, suite], capture_output=True, text=True)
+                  log = result.stdout + result.stderr
+                  if result.returncode != 1 or evidence not in log or "Some tests failed" not in log:
+                      print(log)
+                      raise SystemExit(f"Mutation check did not reach the expected assertion: {file}")
+                  print(f"Regression rejected by assertion: {file}")
+              finally:
+                  path.write_text(original)
+          PY
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            exec runuser -u "$1" -- python3 "$2" "$3"
+          ' _ "$(id -un)" "$RUNNER_TEMP/mutations.py" "$(command -v flutter)"
+          git diff --exit-code -- lib test
