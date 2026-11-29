@@ -95,11 +95,11 @@ Apply №46248245392 завершился после ручного одобре
 
 ### Публикация orbita-maps после Admin MVP
 
-Этап миграций закрыт. Для публикации нужен отдельный допуск к Edge Function `orbita-maps` в `orbita-mobile-test` (`fjqghohhohgvwlmefdmo`). Пакет `orbita-maps.tar.gz` содержит `index.ts` и `proxy.ts`. После проверки `SOURCE_SHA.txt` и `SHA256SUMS.txt` загрузить оба файла с entrypoint `index.ts` через штатную публикацию Edge Functions. Оставить `verify_jwt=true`, существующий `GEOAPIFY_SERVER_KEY` и предоставленный Supabase `SUPABASE_SERVICE_ROLE_KEY` в окружении функции. [Edge Function](https://supabase.com/dashboard/project/fjqghohhohgvwlmefdmo/functions/orbita-maps/details) · [Документация Supabase](https://supabase.com/docs/guides/functions/deploy)
+С разрешения владельца 29 ноября 2026 г. в 19:00 UTC в `orbita-mobile-test` (`fjqghohhohgvwlmefdmo`) опубликована `orbita-maps` версии 4. Опубликованные `index.ts` и `proxy.ts` совпали с файлами из `a16affdd416145fd32fe54f0eacd2a62d665ee91`. Состояние `ACTIVE`, `verify_jwt=true`. Проверка GitHub Actions вернула `OPTIONS 204` с CORS для маршрута и `401` без JWT и с неверным JWT. Журнал версии 4 подтвердил эти три запроса. [Edge Function](https://supabase.com/dashboard/project/fjqghohhohgvwlmefdmo/functions/orbita-maps/details) · [Проверка HTTP](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46298540511)
 
-Исходники активной версии 3 побайтно совпадают с версией из `211f25a`. Для отката повторно опубликовать два файла с этого коммита с `verify_jwt=true`. Для действующей версии SHA-256 `index.ts` равен `a0d2f2bb7e79a21e78bcabec97fadac95b7ef0edb97a758228d948922f33fdb1`, `proxy.ts` — `2321191395e268d35c0b11f2eb9332f13ff3812988dd8027ca563403a48d30e7`. Перед откатом отложить включение ставки за километр. Если ставка уже настроена, согласовать временную приостановку километровых заказов с владельцем.
+Исходники предыдущей версии 3 побайтно совпадают с `211f25aeee88c4ca3430ada564115510ef47e17a`. Для отката повторно опубликовать два файла с этого коммита в том же тестовом проекте с `verify_jwt=true` и сверить опубликованный исходник. SHA-256 файлов для отката равны `a0d2f2bb7e79a21e78bcabec97fadac95b7ef0edb97a758228d948922f33fdb1` для `index.ts` и `2321191395e268d35c0b11f2eb9332f13ff3812988dd8027ca563403a48d30e7` для `proxy.ts`. Версия 3 предшествует поддержке браузерного CORS маршрута и записи маршрутов для тарифов. Перед откатом отложить включение ставки за километр. Если ставка уже настроена, согласовать временную приостановку километровых заказов с владельцем. [Документация Supabase](https://supabase.com/docs/guides/functions/deploy)
 
-После публикации проверить JWT-отказ, CORS `OPTIONS` для маршрута, тайл и маршрут под тестовым аккаунтом. После согласования цен проверить один вымышленный маршрут со ставкой за километр через Android и один через диспетчерскую. Для обоих сервер должен записать цену при создании и сохранить её после последующей правки тарифа. Для настроенного фиксированного направления проверить создание без обязательного расчёта километража. Права на запись подтверждения маршрута остаются только у `service_role`. Ставку за километр включать после публикации и первичной проверки шлюза.
+Для повторной проверки границы доступа запустить `orbita-e2e-060.yml` с `verify_maps_only=true`. Для положительного сценария запустить `node tools/check-test-maps.mjs --authenticated` с Node.js 22+ из закрытой среды с доступом к тестовому Supabase. Передать `SUPABASE_TEST_PUBLISHABLE_KEY`, `ORBITA_MAPS_TEST_EMAIL` и `ORBITA_MAPS_TEST_PASSWORD` из хранилища. Скрипт входит в тестовую сессию, проверяет тайл, подсказки адресов и маршрут и завершает сессию. Для этой проверки нужен действующий тестовый аккаунт. Затем после согласования цен проверить один вымышленный километровый маршрут из Android и один из диспетчерской. Сервер должен сохранить цену после изменения тарифа. Для фиксированного направления проверить создание без обязательного расчёта километража. Права записи маршрута остаются у `service_role`. Ставку за километр включать после положительной проверки шлюза. [Скрипт проверки](../../tools/check-test-maps.mjs)
 
 ## RuStore Push
 
@@ -137,6 +137,26 @@ Apply №46248245392 завершился после ручного одобре
 Запуск №46198790454 на `4d0c6da22b93a72e582a7c44120bfa40c2356752` с `verify_signing_only=true` пропустил задачи SQL и Android. Проверка остановилась с `Missing ORBITA_TEST_KEYSTORE_B64`. Повторять запуск после загрузки трёх секретов. Ранее локально проверены чтение сертификата, создание запроса на сертификат и отказ при отсутствующих данных, неверных паролях и другом сертификате. Для будущей сборки с RuStore передаётся `ORBITA_RUSTORE_PUSH_PROJECT_ID`. Чтение этой репозиторной переменной также вернуло `403`, поэтому её наличие не подтверждено. [Проверка CI](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46198790454)
 
 ### Ручная настройка подписи владельцем
+
+#### С iPhone через личный GitHub Codespace
+
+Откройте в Safari ветку `codex/orbita-admin-mvp-20261128`, выберите **Code → Codespaces → Create codespace** и откройте терминал. При узкой панели можно запросить настольную версию сайта. Используйте личный Codespace, без общего доступа и публикации портов. На GitHub Free для личной учётной записи включены 120 часов вычислений и 15 ГБ-месяцев хранения. Перед запуском проверьте остаток и бюджет в GitHub Billing. Если Safari не даёт работать с терминалом, тот же сценарий можно выполнить в личном Linux-терминале через панель уже доступного вам сервера. [GitHub Codespaces](https://docs.github.com/en/codespaces/about-codespaces/what-are-codespaces) · [Лимиты](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
+
+В терминале нужны `keytool`, `gpg`, `openssl` и `gh`. Если в Codespace отсутствует Java, установите OpenJDK 17 пакетом `openjdk-17-jdk-headless`. Первая команда создаёт JKS с двумя случайными паролями. На диске остаётся зашифрованная копия JKS и паролей. Введите фразу шифрования через скрытый запрос и сохраните её отдельно в менеджере паролей.
+
+```bash
+bash tools/owner-test-signing.sh create "$HOME/orbita-signing-backup/orbita-test.tar.gpg"
+```
+
+Скачайте `orbita-test.tar.gpg` через **Explorer → Download…**. Папку вне репозитория можно открыть через **File → Open Folder**. Сохраните архив в личном защищённом хранилище. Затем вернитесь в репозиторий и создайте короткоживущий fine-grained token с доступом только к `primord1aal/Ordita-0.1v` и `Repository permissions → Secrets → Read and write`. Скопируйте токен только в скрытый запрос терминала команды ниже. `gh` зашифрует и загрузит три значения по stdin, а скрипт выведет публичный отпечаток. [Создание токена](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token) · [Документация `gh secret set`](https://cli.github.com/manual/gh_secret_set)
+
+```bash
+bash tools/owner-test-signing.sh upload "$HOME/orbita-signing-backup/orbita-test.tar.gpg"
+```
+
+Если загрузка прервалась после первого успешного секрета, повторите со словом `resume` и с тем же архивом. Существующие секреты скрипт оставит на месте. После загрузки отзовите временный токен, передайте только публичный `SHA-256` и удалите Codespace, когда зашифрованная копия сохранена. После закрепления отпечатка запускается `verify_signing_only=true` перед сборкой APK. [Скрипт](../../tools/owner-test-signing.sh)
+
+#### Ручной ввод с компьютера
 
 Исходный JKS недоступен, APK с ним не выпускался. Создайте новый JKS на компьютере с JDK в закрытой папке вне Git. `keytool` запросит два пароля. Используйте разные пароли и сохраните их вместе с закрытой резервной копией JKS в защищённом хранилище.
 
