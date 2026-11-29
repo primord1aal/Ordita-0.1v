@@ -1,0 +1,56 @@
+name: Orbita Preview artifact verification
+on:
+  push:
+    branches: [codex/orbita-secret-presence-check]
+    paths: ['.github/workflows/orbita-preview-artifact-check.yml']
+permissions:
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the exact Preview report and encrypted snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import io
+          import json
+          import subprocess
+          import zipfile
+
+          def verified_member(artifact, digest, member, limit):
+              request = subprocess.run([
+                  'gh', 'api', f'repos/primord1aal/Ordita-0.1v/actions/artifacts/{artifact}/zip',
+              ], capture_output=True, timeout=30)
+              assert request.returncode == 0, f'Artifact {artifact} download failed'
+              assert len(request.stdout) < limit, f'Artifact {artifact} is too large'
+              assert hashlib.sha256(request.stdout).hexdigest() == digest, f'Artifact {artifact} ZIP digest differs'
+              with zipfile.ZipFile(io.BytesIO(request.stdout)) as zipped:
+                  assert zipped.namelist() == [member], f'Artifact {artifact} members differ'
+                  assert zipped.getinfo(member).file_size < limit
+                  return zipped.read(member)
+
+          receipt = json.loads(verified_member(15302574420,
+              'cafd671d5eed4679529ba649c4e1caff4fe7d3b4ed5a6db2a20e4379729d98c9', 'preview.json', 65536))
+          snapshot = verified_member(15303610369,
+              '3d1de608e9938a04ff31f59cae21cc6a512c675091f246042d8b10308e387b43', 'snapshot.tar.gpg', 64*1024*1024)
+          backup = receipt['backup']
+          assert receipt['status'] == 'preview_passed'
+          assert str(receipt['run_id']) == '46243363224'
+          assert receipt['source_sha'] == '51d83298a902b97b8d78ae7c328b8a1dc07c6105'
+          assert receipt['project_ref'] == 'fjqghohhohgvwlmefdmo'
+          assert receipt['sql_sha256'] == '04a56cc8b5db4a3da6bb68acb19e02ac46ebfea3fb355a1a156b42236d8c6840'
+          assert receipt['pending'] == ['202611290003']
+          assert backup['encrypted_sha256'] == hashlib.sha256(snapshot).hexdigest()
+          assert backup['network'] == 'none'
+          assert all(backup[key] is True for key in ['decryption_checked', 'restore_checked', 'rehearsal_checked'])
+          before = receipt['before_versions']
+          assert before == backup['before_versions'] and len(before) == 8
+          assert backup['after_versions'] == before + ['202611290003']
+          print('::notice title=Verified Preview::Report and backup ZIP hashes match GitHub. '
+                'Status: preview_passed. Decryption, isolated restore and rehearsal are confirmed by preview.json.')
+          print('::notice title=Verified encrypted snapshot SHA-256::' + backup['encrypted_sha256'])
+          PY
