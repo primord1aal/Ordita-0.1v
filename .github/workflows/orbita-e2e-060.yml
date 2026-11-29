@@ -1,4 +1,4 @@
-name: Орбита 0.6.3 — проверки и ARM64 APK
+name: Орбита 0.6.4 — интеграция и ARM64 APK
 on:
   push:
     branches: [codex/orbita-e2e-test-060]
@@ -23,6 +23,47 @@ concurrency:
   group: ${{ inputs.verify_signing_only && 'orbita-test-signing' || 'orbita-e2e-060' }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  integration-package:
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.verify_signing_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Упаковать диспетчерскую и шлюз карт
+        run: |
+          package="$RUNNER_TEMP/orbita-integration"
+          mkdir -p "$package"
+          tar -czf "$package/orbita-admin-https.tar.gz" -C apps/orbita_admin \
+            dist/index.html dist/styles.css dist/app.mjs dist/api.mjs dist/config.example.json \
+            deploy/nginx.conf.example deploy/check-data-api.mjs
+          tar -czf "$package/orbita-maps.tar.gz" -C supabase/functions/orbita-maps index.ts proxy.ts
+          printf '%s\n' "$GITHUB_SHA" > "$package/SOURCE_SHA.txt"
+          (cd "$package" && sha256sum orbita-admin-https.tar.gz orbita-maps.tar.gz > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ORBITA-MVP-integration-sources
+          path: ${{ runner.temp }}/orbita-integration/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Доступность параметров сборки
+        env:
+          KEYSTORE_PRESENT: ${{ secrets.ORBITA_TEST_KEYSTORE_B64 != '' }}
+          STORE_PASSWORD_PRESENT: ${{ secrets.ORBITA_TEST_STORE_PASSWORD != '' }}
+          KEY_PASSWORD_PRESENT: ${{ secrets.ORBITA_TEST_KEY_PASSWORD != '' }}
+          RUSTORE_PROJECT_PRESENT: ${{ vars.ORBITA_RUSTORE_PUSH_PROJECT_ID != '' }}
+        run: |
+          {
+            printf 'Keystore: %s\n\n' "$KEYSTORE_PRESENT"
+            printf 'Store password: %s\n\n' "$STORE_PASSWORD_PRESENT"
+            printf 'Key password: %s\n\n' "$KEY_PASSWORD_PRESENT"
+            printf 'RuStore Project ID: %s\n' "$RUSTORE_PROJECT_PRESENT"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Реальный тестовый Data API без учётной записи
+        env:
+          SUPABASE_TEST_PUBLISHABLE_KEY: ${{ vars.SUPABASE_TEST_PUBLISHABLE_KEY }}
+        run: node apps/orbita_admin/deploy/check-data-api.mjs anonymous
   signing-check:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_signing_only }}
     runs-on: ubuntu-24.04
@@ -66,7 +107,9 @@ jobs:
           test_version="$(/usr/lib/postgresql/17/bin/postgres --version)"
           for suite in test_orders_sql.py test_dispatch_sql.py test_map_budget_sql.py \
             test_orbita_admin_read_sql.py test_dispatch_autonomy_sql.py test_dispatch_push_sql.py \
-            test_orbita_admin_operations_sql.py test_orbita_admin_phone_orders_sql.py
+            test_orbita_admin_operations_sql.py test_orbita_admin_phone_orders_sql.py \
+            test_orbita_trip_history_sql.py test_orbita_trip_location_sql.py \
+            test_orbita_trip_people_sql.py test_orbita_admin_mvp_sql.py
           do
             runuser -u postgres -- env TMPDIR=/tmp/orbita-dispatch-checks \
               PYTHONPYCACHEPREFIX=/tmp/orbita-dispatch-checks/pycache \
@@ -76,7 +119,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ORBITA-0.6.3-local-sql
+          name: ORBITA-0.6.4-local-sql
           path: build/*-sql-results.json
           if-no-files-found: error
           retention-days: 14
@@ -147,7 +190,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ORBITA-0.6.3-android-checks
+          name: ORBITA-0.6.4-android-checks
           path: |
             apps/orbita_mobile/build/app/test-results/testDebugUnitTest/
             apps/orbita_mobile/build/app/reports/tests/testDebugUnitTest/
@@ -162,7 +205,7 @@ jobs:
           SUPABASE_FORBIDDEN_PROJECT_REF: ${{ vars.SUPABASE_FORBIDDEN_PROJECT_REF }}
         run: |
           test "$SUPABASE_TEST_PROJECT_REF" = fjqghohhohgvwlmefdmo
-          dart tool/write_test_config.dart "$RUNNER_TEMP/orbita-060-defines.json"
+          dart tool/write_test_config.dart "$RUNNER_TEMP/orbita-test-defines.json"
       - name: Подключённый ARM64 debug APK
         env:
           ORBITA_TEST_KEYSTORE_B64: ${{ secrets.ORBITA_TEST_KEYSTORE_B64 }}
@@ -175,30 +218,36 @@ jobs:
           trap 'rm -f -- "$ORBITA_TEST_KEYSTORE_PATH"' EXIT
           bash tool/prepare_test_signing.sh "$ORBITA_TEST_KEYSTORE_PATH"
           unset ORBITA_TEST_KEYSTORE_B64
-          flutter build apk --debug --no-pub --split-per-abi --target-platform android-arm64 --dart-define-from-file="$RUNNER_TEMP/orbita-060-defines.json"
+          flutter build apk --debug --no-pub --split-per-abi --target-platform android-arm64 --dart-define-from-file="$RUNNER_TEMP/orbita-test-defines.json"
+          if [ -n "$ORBITA_RUSTORE_PUSH_PROJECT_ID" ]; then push=included; else push=disabled; fi
+          printf 'RUSTORE_PUSH=%s\n' "$push" >> "$GITHUB_ENV"
       - name: Установочный пакет
         run: |
           mkdir -p dist
-          apk=dist/ORBITA-0.6.3-test.apk
+          apk=dist/ORBITA-0.6.4-test.apk
           cp build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > dist/ANDROID-MANIFEST.txt
+          grep -F "package: name='ru.orbita.taxi.dev' versionCode='2016' versionName='0.6.4'" dist/ANDROID-MANIFEST.txt
+          grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" dist/ANDROID-MANIFEST.txt
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > dist/ANDROID-SIGNATURE.txt
           expected=$(<android/test-signing-cert.sha256)
           actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }' dist/ANDROID-SIGNATURE.txt)
           test "$actual" = "$expected"
-          (cd dist && sha256sum ORBITA-0.6.3-test.apk > SHA256SUMS.txt)
+          (cd dist && sha256sum ORBITA-0.6.4-test.apk > SHA256SUMS.txt)
           {
-            printf '# Орбита 0.6.3+15\n\n'
+            printf '# Орбита 0.6.4+16\n\n'
             printf 'Исходный SHA `%s`.\n\n' "$GITHUB_SHA"
             printf 'ARM64 debug APK для тестового проекта. Перед установкой сверьте SHA256SUMS.txt и публичный сертификат из ANDROID-SIGNATURE.txt.\n\n'
+            printf 'RuStore SDK в APK: `%s`.\n\n' "$RUSTORE_PUSH"
             printf 'Используйте существующие тестовые аккаунты и вымышленные данные. Работа облачных карт и RuStore Push зависит от отдельных допусков и настройки.\n'
           } > dist/INSTALL-ANDROID.md
-          printf 'Тестовый APK 0.6.3+15 собран из `%s`.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Тестовый APK 0.6.4+16 собран из `%s`.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ORBITA-0.6.3-test-apk
+          name: ORBITA-0.6.4-test-apk
           path: apps/orbita_mobile/dist/
           if-no-files-found: error
           retention-days: 14
       - name: Удалить временную конфигурацию
         if: always()
-        run: rm -f -- "$RUNNER_TEMP/orbita-060-defines.json" "$RUNNER_TEMP/orbita-test-signing.jks"
+        run: rm -f -- "$RUNNER_TEMP/orbita-test-defines.json" "$RUNNER_TEMP/orbita-test-signing.jks"

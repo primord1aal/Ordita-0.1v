@@ -167,7 +167,7 @@ abstract final class OrbitaChrome {
   }
 }
 
-const appVersion = '0.6.3 · сборка 15';
+const appVersion = '0.6.4 · сборка 16';
 
 ThemeData orbitaTheme({Brightness brightness = Brightness.dark}) {
   final p = brightness == Brightness.dark
