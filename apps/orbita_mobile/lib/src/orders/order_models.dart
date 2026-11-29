@@ -39,8 +39,7 @@ class OrderFailure implements Exception {
 
   String get message => switch (kind) {
     OrderFailureKind.invalidRequest => 'Проверьте адреса заказа.',
-    OrderFailureKind.fareRouteRequired =>
-      'Для расчёта тарифа нужен свежий маршрут. Дождитесь его и повторите заказ.',
+    OrderFailureKind.fareRouteRequired => 'Для расчёта тарифа нужен свежий маршрут. Дождитесь его и повторите заказ.',
     OrderFailureKind.invalidResponse =>
       'Не удалось проверить ответ сервера о заказе. Обновите данные.',
     OrderFailureKind.sessionRequired => 'Войдите заново, чтобы открыть заказ.',
