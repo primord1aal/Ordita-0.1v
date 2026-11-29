@@ -1,0 +1,14 @@
+{
+  "workflow": "orbita-admin-mvp-preview.yml",
+  "version": "202611290003",
+  "name": "admin_mvp_integration",
+  "executor": "orbita_admin_mvp_preview_v1",
+  "sha256": "04a56cc8b5db4a3da6bb68acb19e02ac46ebfea3fb355a1a156b42236d8c6840",
+  "sources": [
+    {
+      "path": "supabase/proposals/orbita_admin_mvp.sql",
+      "sha256": "04a56cc8b5db4a3da6bb68acb19e02ac46ebfea3fb355a1a156b42236d8c6840"
+    }
+  ],
+  "after_catalog_sha256": "fdbdbfa9975724f2cea4dd1698be00184eaac2ab37201612406be4b78bb6a124"
+}

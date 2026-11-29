@@ -1,0 +1,156 @@
+"""Preview the accepted dispatcher SQL without a live Apply path."""
+import json
+from pathlib import Path
+
+from tools.maps_migration.atomic import literal
+from tools.maps_migration.backup import BackupPlan, PreviewPhase
+from tools.orders_migration.catalog import (
+    catalog_sql, client_safe_sql, dependency_sql, history_sql, quoted, reference as orders_reference,
+)
+from tools.orders_migration.host_rls import metadata_sql, validate as validate_host_rls
+from tools.orders_migration.locks import lock_sql
+from tools.services_migration import policy as services
+from tools.services_migration.state import application_digest_sql, digest_of, query
+from tools.trips_migration.policy import HEX64, PacketAdmission, checked_sources, require
+from tools.trips_migration.state import FINGERPRINT_SETTINGS_SQL, validate_history_table
+
+
+LOCK = json.loads(Path(__file__).with_name('lock.json').read_text())
+CLOUD = {
+    **services.CLOUD, 'workflow': LOCK['workflow'],
+    'schemas': [*services.CLOUD['schemas'], 'orbita_admin_api', 'orbita_admin_private', 'orbita_push_private'],
+}
+OPERATIONS = {
+    '20261128212520': 'orbita_dispatch_cron_activation',
+    '20261128212652': 'orbita_admin_api_exposure',
+}
+NEW_RELATIONS = ('driver_contacts', 'guest_contacts', 'tariffs', 'fare_routes')
+
+
+def versions(after=False):
+    result = sorted([item['version'] for item in services.history(True)] + list(OPERATIONS))
+    return [*result, LOCK['version']] if after else result
+
+
+def sources(root):
+    services.sources(root)
+    return checked_sources(root, LOCK)
+
+
+def verify_packet(root):
+    sources(root)
+    require(HEX64.fullmatch(LOCK['after_catalog_sha256']), 'Pinned dispatcher catalogue required.')
+
+
+class PreviewAdmission(PacketAdmission):
+    def versions(self, after=False):
+        return versions(after)
+
+    def validate_source(self, c, root, outside=None):
+        require(c.get('operation') == 'preview', 'Dispatcher operation is Preview only.')
+        super().validate_source(c, root, outside)
+
+
+PACKET = PreviewAdmission(LOCK, CLOUD, 'Орбита Admin MVP: ', 'admin-mvp', services.history, verify_packet)
+
+
+def rows_sql():
+    # Keep the accepted price column out of the legacy row comparison.
+    # Include all pre-existing scoped rows/sequences, including queued Push and audit.
+    row_xml = """query_to_xml(format(case
+        when c.relkind='S' then 'select jsonb_build_array(last_value,is_called) from %I.%I'
+        when n.nspname='public' and c.relname='orbita_orders' then
+          'select coalesce(jsonb_agg(to_jsonb(t)-''fare_kopecks'' order by t.id),''[]'') from %I.%I t'
+        else 'select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text collate "C"),''[]'') from %I.%I t'
+        end,n.nspname,c.relname),true,false,'')"""
+    return f"""select coalesce(jsonb_object_agg(n.nspname||'.'||c.relname,
+      {digest_of(row_xml)}), '{{}}')
+      from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname in ({quoted(CLOUD['schemas'])}) and n.nspname <> 'supabase_migrations'
+      and c.relkind in ('r','p','S')
+      and not (n.nspname='orbita_admin_private' and c.relname in ({quoted(NEW_RELATIONS)}))"""
+
+
+def preserved_sql():
+    return 'select ' + digest_of(f"select jsonb_build_array(({rows_sql()}),({catalog_sql(True)}))")
+
+
+def document_sql():
+    return f"""select jsonb_build_object('catalog',({catalog_sql(extra_schemas=services.SCHEMAS)}),
+      'protected_catalog',({catalog_sql(True)}),'rows',({rows_sql()}),'history',({history_sql()}),
+      'client_safe',({client_safe_sql()}),'dependency_ok',({dependency_sql()}),'host_rls',({metadata_sql()}),
+      'preserved_sha256',({preserved_sql()}),'application_sha256',({application_digest_sql()}))"""
+
+
+def capture(db):
+    return json.loads(query(db, document_sql()))
+
+
+def row_hashes(db):
+    return json.loads(query(db, rows_sql()))
+
+
+def digest_sql():
+    return 'select ' + digest_of(document_sql())
+
+
+def state_hash(db):
+    return query(db, digest_sql())
+
+
+def protected_hash(db):
+    return query(db, preserved_sql())
+
+
+def validate_before(doc):
+    records = doc['history']
+    require([record['version'] for record in records] == versions(), 'Dispatcher baseline versions differ.')
+    require([r for r in records if r['version'] not in OPERATIONS] == services.history(True),
+            'Previous protected migration text differs.')
+    for record in records:
+        if record['version'] in OPERATIONS:
+            require(record['name'] == OPERATIONS[record['version']]
+                    and isinstance(record['entries'], int) and record['entries'] > 0
+                    and HEX64.fullmatch(record['sha256'] or ''), 'Operational migration entry differs.')
+    require(doc['application_sha256'] == services.LOCK['after_catalog_sha256'],
+            'Post-Services application catalogue differs.')
+    require(doc['protected_catalog'] == orders_reference('auth'), 'Protected Auth catalogue differs.')
+    require(doc['client_safe'] is True and doc['dependency_ok'] is True, 'Client role safety or Auth contract differs.')
+    validate_host_rls(doc['host_rls'], orders_reference('host_rls'))
+    validate_history_table(doc)
+
+
+def body(root, expected):
+    packet = sources(root)
+    require(HEX64.fullmatch(expected), 'Expected source fingerprint required.')
+    delimiter = b'$orbita_admin_mvp_packet$'
+    require(delimiter not in packet, 'Packet delimiter collision.')
+    before = lock_sql(extra_schemas=services.SCHEMAS) + FINGERPRINT_SETTINGS_SQL + f"""
+DO $pre$ BEGIN IF ({digest_sql()}) IS DISTINCT FROM {literal(expected)}
+  THEN RAISE EXCEPTION 'ADMIN_MVP_BASELINE_CHANGED'; END IF; END $pre$;
+SELECT set_config('orbita.admin_mvp_preserved',({preserved_sql()}),true);
+SELECT set_config('orbita.admin_mvp_history',({history_sql()})::text,true);
+"""
+    record = (b"\nINSERT INTO supabase_migrations.schema_migrations(version,statements,name) VALUES ('"
+              + LOCK['version'].encode() + b"',ARRAY[" + delimiter + packet + delimiter
+              + b"],'" + LOCK['name'].encode() + b"');\n")
+    new_history = json.dumps([dict(version=LOCK['version'], name=LOCK['name'], entries=1, sha256=LOCK['sha256'])])
+    after = f"""
+DO $post$ BEGIN IF ({preserved_sql()}) IS DISTINCT FROM current_setting('orbita.admin_mvp_preserved')
+  OR ({history_sql()}) IS DISTINCT FROM
+     (current_setting('orbita.admin_mvp_history')::jsonb || {literal(new_history)}::jsonb)
+  OR ({application_digest_sql()}) IS DISTINCT FROM {literal(LOCK['after_catalog_sha256'])}
+  OR NOT ({client_safe_sql()}) OR NOT ({dependency_sql()})
+  OR EXISTS (SELECT 1 FROM public.orbita_orders WHERE fare_kopecks IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM orbita_admin_private.driver_contacts)
+  OR EXISTS (SELECT 1 FROM orbita_admin_private.guest_contacts)
+  OR EXISTS (SELECT 1 FROM orbita_admin_private.fare_routes)
+  OR (SELECT to_jsonb(t) FROM orbita_admin_private.tariffs t) IS DISTINCT FROM
+    '{{"singleton":true,"revision":0,"zones":[],"directions":[],"outside_kopecks_per_km":null}}'::jsonb
+  THEN RAISE EXCEPTION 'ADMIN_MVP_POSTFLIGHT_FAILED'; END IF; END $post$;
+"""
+    return before.encode() + packet + record + after.encode()
+
+
+PLAN = BackupPlan({**CLOUD, **LOCK}, tuple(versions()), tuple(versions(True)), capture, validate_before, state_hash,
+                  protected_hash, body, row_hashes, PreviewPhase.REHEARSE_SERVICES)
