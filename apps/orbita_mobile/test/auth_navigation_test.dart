@@ -143,7 +143,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PassengerScreen), findsNothing);
       expect(find.byType(DriverScreen), findsOneWidget);
-      expect(find.text('Заказы'), findsOneWidget);
+      final workTab = find.byKey(const Key('nav-0'));
+      expect(workTab, findsOneWidget);
+      expect(
+        find.descendant(of: workTab, matching: find.text('Работа')),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('current-order')), findsOneWidget);
       expect(repository.logins, 0);
     },

@@ -36,13 +36,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Tecno: карта неподвижна, оба поля выше меню и клавиатуры', (
+  testWidgets('Tecno: карта остаётся на месте и уступает высоту полям', (
     tester,
   ) async {
     setViewport(tester, const Size(360, 800), 1.3);
     await mount(tester, FakeAddressService(), FakeRouteService());
     final map = find.byKey(const Key('passenger-map'));
     final before = tester.getRect(map);
+    final mapState = tester.state(map);
     final nav = tester.getRect(find.byType(AdaptiveNavigation));
     final pickup = find.byKey(const Key('pickup'));
     final destination = find.byKey(const Key('destination'));
@@ -52,7 +53,11 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
-    expect(tester.getRect(map), before);
+    final editing = tester.getRect(map);
+    expect(editing.topLeft, before.topLeft);
+    expect(editing.width, before.width);
+    expect(editing.height, inExclusiveRange(0, before.height));
+    expect(tester.state(map), same(mapState));
     expect(tester.getRect(destination).bottom, lessThanOrEqualTo(500));
     expect(tester.getRect(destination).top, greaterThanOrEqualTo(0));
     expect(find.byTooltip('Свернуть поиск'), findsOneWidget);
@@ -60,6 +65,7 @@ void main() {
     await tester.tap(find.byTooltip('Свернуть поиск'));
     await tester.pumpAndSettle();
     expect(tester.getRect(map), before);
+    expect(tester.state(map), same(mapState));
     expect(tester.getRect(destination).bottom, lessThanOrEqualTo(nav.top));
     expect(tester.takeException(), isNull);
   });

@@ -35,9 +35,9 @@ void main() {
   test('Цвета обеих тем соответствуют утверждённым токенам', () {
     expect(
       orbitaTheme(brightness: Brightness.light).scaffoldBackgroundColor,
-      const Color(0xffF1F1E8),
+      const Color(0xffF3F0E7),
     );
-    expect(orbitaTheme().scaffoldBackgroundColor, const Color(0xff23241F));
+    expect(orbitaTheme().scaffoldBackgroundColor, const Color(0xff202722));
     expect(orbitaTheme().textTheme.bodyLarge?.fontFamily, 'Inter');
   });
 }

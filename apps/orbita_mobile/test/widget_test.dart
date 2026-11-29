@@ -4,6 +4,7 @@ import 'package:orbita_mobile/src/app.dart';
 import 'package:orbita_mobile/src/platform/device_gateway.dart';
 import 'package:orbita_mobile/src/screens/device_check_screen.dart';
 import 'package:orbita_mobile/src/screens/preview_screens.dart';
+import 'package:orbita_mobile/src/screens/trip_history_screen.dart';
 import 'package:orbita_mobile/src/ui/components.dart';
 import 'package:orbita_mobile/src/ui/theme.dart';
 
@@ -49,7 +50,7 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('nav-1')));
       await tester.pumpAndSettle();
-      expect(find.text('Ваши поездки'), findsOneWidget);
+      expect(find.byType(HistoryScreen), findsOneWidget);
       await tester.tap(find.byKey(const Key('nav-0')));
       await tester.pumpAndSettle();
       await scrollTo(tester, find.byKey(const Key('pickup')), delta: -180);
@@ -68,7 +69,7 @@ void main() {
       await openPreview(tester, 'Водитель');
       expect(find.text('Рабочий день'), findsNothing);
       expect(find.byType(SwitchListTile), findsNothing);
-      expect(find.text('Не на линии'), findsOneWidget);
+      expect(find.text('Вне смены'), findsOneWidget);
       expect(find.text('На линии'), findsNothing);
       final slider = tester.widget<Semantics>(
         find.byKey(const Key('shift-control')),

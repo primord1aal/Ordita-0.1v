@@ -51,7 +51,9 @@ void main() {
       expect(find.byKey(const Key('theme-system')), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('permission-settings')));
       expect(find.byKey(const Key('permission-settings')), findsOneWidget);
-      await tester.ensureVisible(find.text('О приложении'));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await scrollTo(tester, find.text('О приложении'));
       await tester.tap(find.text('О приложении'));
       await tester.pumpAndSettle();
       expect(find.text('Проверка устройства'), findsNothing);
@@ -147,6 +149,7 @@ void main() {
           final nav = find.byType(AdaptiveNavigation);
           final map = find.byKey(const Key('passenger-map'));
           final beforeMap = tester.getRect(map);
+          final mapState = tester.state(map);
           final beforeNav = tester.getRect(nav);
           expect(beforeNav.bottom, lessThanOrEqualTo(size.height));
           expect(beforeNav.bottom, greaterThan(size.height - 30));
@@ -156,7 +159,11 @@ void main() {
           tester.view.viewInsets = const FakeViewPadding(bottom: 280);
           addTearDown(tester.view.resetViewInsets);
           await tester.pumpAndSettle();
-          expect(tester.getRect(map), beforeMap);
+          final editingMap = tester.getRect(map);
+          expect(editingMap.topLeft, beforeMap.topLeft);
+          expect(editingMap.width, beforeMap.width);
+          expect(editingMap.height, inExclusiveRange(0, beforeMap.height));
+          expect(tester.state(map), same(mapState));
           expect(
             tester.getRect(destination).bottom,
             lessThanOrEqualTo(size.height - 280),
@@ -166,6 +173,7 @@ void main() {
           await tester.tap(find.byTooltip('Свернуть поиск'));
           await tester.pumpAndSettle();
           expect(tester.getRect(map), beforeMap);
+          expect(tester.state(map), same(mapState));
           expect(tester.getRect(nav), beforeNav);
           expect(tester.takeException(), isNull);
         },
