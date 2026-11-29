@@ -1,5 +1,7 @@
 """Rehearse the exact Preview packet on a disposable PostgreSQL cluster."""
 import hashlib
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,7 +13,7 @@ from tools.services_migration.tests import test_services_admission as fixture
 from tools.trips_migration.runner import execute
 from tools.trips_migration.tests.test_trips_admission import context
 
-from .packet import CLOUD, LOCK, OPERATIONS, PACKET, PLAN, body, capture, state_hash
+from .packet import CLOUD, LOCK, OPERATIONS, PACKET, PLAN, body, capture, catalogue_objects, state_hash
 
 
 class AdmissionTests(unittest.TestCase):
@@ -52,7 +54,7 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(capture(self.db), self.before)
 
     def test_changed_operational_entry_and_failed_postflight(self):
-        with self.assertRaises(GuardError):
+        with redirect_stdout(StringIO()), self.assertRaises(GuardError):
             history = [dict(record) for record in self.before['history']]
             next(r for r in history if r['version'] in OPERATIONS)['name'] = 'unexpected'
             PLAN.validate_before(dict(self.before, history=history))
@@ -62,3 +64,20 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(GuardError):
             self.db.execute(damaged)
         self.assertEqual(capture(self.db), self.before)
+
+    def test_baseline_diagnostics_use_only_pinned_identifiers_and_fixed_codes(self):
+        self.assertEqual(catalogue_objects(self.before['catalog']), LOCK['before_objects'])
+        history = [dict(record) for record in self.before['history']]
+        next(r for r in history if r['version'] == '20261128212652')['entries'] = None
+        functions = [entry for entry in self.before['catalog']['functions']
+                     if entry[:3] != ['orbita_admin_api', 'snapshot', '']]
+        functions.append(['public', 'unreviewed-object-content', '', 'unreviewed-sql'])
+        changed = dict(self.before, history=history, application_sha256='0'*64,
+                       catalog=dict(self.before['catalog'], functions=functions))
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaises(GuardError):
+            PLAN.validate_before(changed)
+        self.assertIn('OPERATION_STATEMENTS_20261128212652', output.getvalue())
+        self.assertIn('APPLICATION_CATALOGUE', output.getvalue())
+        self.assertIn('functions:orbita_admin_api.snapshot', output.getvalue())
+        self.assertNotIn('unreviewed-', output.getvalue())

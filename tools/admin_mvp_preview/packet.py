@@ -1,9 +1,11 @@
 """Preview the accepted dispatcher SQL without a live Apply path."""
+import hashlib
 import json
 from pathlib import Path
 
 from tools.maps_migration.atomic import literal
 from tools.maps_migration.backup import BackupPlan, PreviewPhase
+from tools.orders_migration.admission import GuardError
 from tools.orders_migration.catalog import (
     catalog_sql, client_safe_sql, dependency_sql, history_sql, quoted, reference as orders_reference,
 )
@@ -27,6 +29,22 @@ OPERATIONS = {
 NEW_RELATIONS = ('driver_contacts', 'guest_contacts', 'tariffs', 'fare_routes')
 
 
+def catalogue_objects(catalogue):
+    """Fingerprint repository-owned object definitions without reporting source SQL."""
+    scope = ('public', 'orbita_mobile_private', *services.SCHEMAS)
+    objects = {}
+    for section, entries in catalogue.items():
+        for entry in entries:
+            if entry[0] not in (services.SCHEMAS if section == 'schemas' else scope):
+                continue
+            if section == 'functions' and entry[:3] == ['public', 'rls_auto_enable', '']:
+                continue
+            key_parts = entry[:{'schemas': 1, 'relations': 2, 'functions': 3}[section]]
+            key = section + ':' + '.'.join(key_parts)
+            objects[key] = hashlib.sha256(json.dumps(entry, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+    return objects
+
+
 def versions(after=False):
     result = sorted([item['version'] for item in services.history(True)] + list(OPERATIONS))
     return [*result, LOCK['version']] if after else result
@@ -40,6 +58,8 @@ def sources(root):
 def verify_packet(root):
     sources(root)
     require(HEX64.fullmatch(LOCK['after_catalog_sha256']), 'Pinned dispatcher catalogue required.')
+    require(LOCK['before_objects'] and all(HEX64.fullmatch(value) for value in LOCK['before_objects'].values()),
+            'Pinned object checksums required.')
 
 
 class PreviewAdmission(PacketAdmission):
@@ -102,22 +122,55 @@ def protected_hash(db):
     return query(db, preserved_sql())
 
 
-def validate_before(doc):
+def baseline_failures(doc):
+    failures = []
     records = doc['history']
-    require([record['version'] for record in records] == versions(), 'Dispatcher baseline versions differ.')
-    require([r for r in records if r['version'] not in OPERATIONS] == services.history(True),
-            'Previous protected migration text differs.')
+    if [record['version'] for record in records] != versions():
+        failures.append('MIGRATION_VERSIONS')
+    expected = {r['version']: r for r in services.history(True)}
+    observed = {r['version']: r for r in records}
+    for version, pinned in expected.items():
+        if observed.get(version) != pinned:
+            failures.append(f'MIGRATION_CHECKSUM_{version}')
     for record in records:
         if record['version'] in OPERATIONS:
-            require(record['name'] == OPERATIONS[record['version']]
-                    and isinstance(record['entries'], int) and record['entries'] > 0
-                    and HEX64.fullmatch(record['sha256'] or ''), 'Operational migration entry differs.')
-    require(doc['application_sha256'] == services.LOCK['after_catalog_sha256'],
-            'Post-Services application catalogue differs.')
-    require(doc['protected_catalog'] == orders_reference('auth'), 'Protected Auth catalogue differs.')
-    require(doc['client_safe'] is True and doc['dependency_ok'] is True, 'Client role safety or Auth contract differs.')
-    validate_host_rls(doc['host_rls'], orders_reference('host_rls'))
-    validate_history_table(doc)
+            if record['name'] != OPERATIONS[record['version']]:
+                failures.append(f'OPERATION_NAME_{record["version"]}')
+            if not (isinstance(record['entries'], int) and record['entries'] > 0
+                    and HEX64.fullmatch(record['sha256'] or '')):
+                failures.append(f'OPERATION_STATEMENTS_{record["version"]}')
+    if doc['application_sha256'] != services.LOCK['after_catalog_sha256']:
+        failures.append('APPLICATION_CATALOGUE')
+    if doc['protected_catalog'] != orders_reference('auth'):
+        failures.append('AUTH_CATALOGUE')
+    if doc['client_safe'] is not True:
+        failures.append('CLIENT_ROLES')
+    if doc['dependency_ok'] is not True:
+        failures.append('AUTH_DEPENDENCIES')
+    try:
+        validate_host_rls(doc['host_rls'], orders_reference('host_rls'))
+    except GuardError:
+        failures.append('HOST_RLS')
+    try:
+        validate_history_table(doc)
+    except GuardError:
+        failures.append('MIGRATION_TABLE_CATALOGUE')
+    return failures
+
+
+def validate_before(doc):
+    failures = baseline_failures(doc)
+    if not failures:
+        return
+    print('::error title=Dispatcher baseline rejected::' + ', '.join(failures), flush=True)
+    if 'APPLICATION_CATALOGUE' in failures:
+        expected = LOCK['before_objects']
+        actual = catalogue_objects(doc['catalog'])
+        changed = [key for key, checksum in expected.items() if actual.get(key) != checksum]
+        unexpected = len(actual.keys() - expected.keys())
+        print(f'::notice title=Application catalogue differences::Unexpected objects: {unexpected}; '
+              'changed or missing pinned objects: ' + (', '.join(changed) or 'none'), flush=True)
+    raise GuardError('Dispatcher baseline rejected. See safe diagnostic codes.')
 
 
 def body(root, expected):
