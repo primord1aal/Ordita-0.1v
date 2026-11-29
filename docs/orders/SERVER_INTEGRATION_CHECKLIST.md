@@ -59,13 +59,15 @@ Services Apply №46189805485 завершён после ручного одо�
 
 Один SQL-кандидат `orbita_admin_mvp.sql` имеет SHA-256 `04a56cc8b5db4a3da6bb68acb19e02ac46ebfea3fb355a1a156b42236d8c6840`. В локальной репетиции PostgreSQL 17.12 пакет сохранил существующий заказ и оставил его цену пустой. Искусственная ошибка после SQL откатила создание таблицы тарифов и сохранила исходные строки. [SQL-кандидат](../../supabase/proposals/orbita_admin_mvp.sql)
 
-Preview запущен с защищённой ветки `codex/orbita-e2e-test-060` на коммите `6a0975bc87e279fe62955d43628281fc5c9806ff`. Workflow `orbita-admin-mvp-preview.yml` принимает только `operation=preview`. Он сверяет полные отпечатки предыдущих пакетов, две закреплённые операционные записи истории и каталог базы после Services. Планируемая запись `202611290003` создаётся только в изолированной копии в ходе репетиции. Задания `verify` и `entry` прошли. Задание `guarded` ждёт ручного одобрения владельца. [Verify](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46239126839) · [Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46239155220)
+Первый Preview №46239155220 на SHA `6a0975bc87e279fe62955d43628281fc5c9806ff` остановился на `SOURCE_BASELINE` после проверки подключения в режиме чтения. Артефакты копии и Preview не созданы. Список миграций по-прежнему содержит восемь прежних записей. Общий код `UNKNOWN_PRIVATE_ERROR` не показал, какая проверка исходного состояния не прошла. [Первый Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46239155220)
+
+Новый Preview №46242498200 запущен с защищённой ветки `codex/orbita-e2e-test-060` на SHA `eb66121098e33e77f06111d58ce2d147f056a9b9`. SHA-256 SQL и механизм допуска сохранены. Задания `verify` и `entry` прошли, `guarded` ждёт ручного одобрения владельца. В случае расхождения workflow укажет проверку истории, каталога или прав и, при необходимости, названия затронутых объектов, закреплённых в репозитории. Значения данных, тексты функций и неизвестные имена объектов в журнал не выводятся. Запись `202611290003` может появиться только в изолированной копии. [Новый Preview](https://github.com/primord1aal/Ordita-0.1v/actions/runs/46242498200)
 
 | Область | Параметр | Значение |
 | --- | --- | --- |
 | Repository Variables | `ORBITA_DISPATCH_REPO_ENABLED` | `true` |
 | Environment Variables | `ORBITA_DISPATCH_CLOUD_ENABLED` | `true` |
-| Environment Variables | `ORBITA_DISPATCH_ALLOWED_SHA` | `6a0975bc87e279fe62955d43628281fc5c9806ff` |
+| Environment Variables | `ORBITA_DISPATCH_ALLOWED_SHA` | `eb66121098e33e77f06111d58ce2d147f056a9b9` |
 | Environment Variables | `ORBITA_DISPATCH_ALLOWED_OPERATION` | `preview` |
 | Environment Variables | `SUPABASE_TEST_PROJECT_REF` | `fjqghohhohgvwlmefdmo` |
 | Environment Variables | `SUPABASE_FORBIDDEN_PROJECT_REF` | `swrvjwlwxeaecdhnzkjv` |
