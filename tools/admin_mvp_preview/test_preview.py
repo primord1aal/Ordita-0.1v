@@ -39,6 +39,17 @@ class PreviewTests(unittest.TestCase):
         PLAN.validate_before(self.before)
 
     def test_backup_restores_and_rehearses_without_changing_source(self):
+        self.db.psql("""
+            alter table supabase_migrations.schema_migrations
+              add column created_by text,
+              add column idempotency_key text unique,
+              add column rollback text[];
+            update supabase_migrations.schema_migrations
+              set created_by='synthetic-owner', idempotency_key='ops-fixture', rollback=array['select 2;']
+              where version='20261128212652';
+        """)
+        self.before = capture(self.db)
+        PLAN.validate_before(self.before)
         with TemporaryDirectory() as directory:
             path = Path(directory)
             receipt = execute(dict(context(), run_id='7'), self.db, fixture.ROOT, path/'work', path/'public',
@@ -52,6 +63,16 @@ class PreviewTests(unittest.TestCase):
             digest = hashlib.sha256((path/'encrypted/snapshot.tar.gpg').read_bytes()).hexdigest()
             self.assertEqual(receipt['backup']['encrypted_sha256'], digest)
             self.assertEqual(capture(self.db), self.before)
+
+        statement = body(fixture.ROOT, state_hash(self.db)).replace(
+            b'DO $post$',
+            b"UPDATE supabase_migrations.schema_migrations SET rollback=NULL "
+            b"WHERE version='20261128212652'; DO $post$",
+            1,
+        )
+        with self.assertRaises(GuardError):
+            self.db.execute(statement)
+        self.assertEqual(capture(self.db), self.before)
 
     def test_changed_operational_entry_and_failed_postflight(self):
         with redirect_stdout(StringIO()), self.assertRaises(GuardError):
@@ -81,3 +102,18 @@ class PreviewTests(unittest.TestCase):
         self.assertIn('APPLICATION_CATALOGUE', output.getvalue())
         self.assertIn('functions:orbita_admin_api.snapshot', output.getvalue())
         self.assertNotIn('unreviewed-', output.getvalue())
+
+    def test_history_table_rejects_unknown_columns_and_client_access(self):
+        self.db.psql('grant select on supabase_migrations.schema_migrations to authenticated;')
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaises(GuardError):
+            PLAN.validate_before(capture(self.db))
+        self.assertIn('MIGRATION_TABLE_CLIENT_ACL', output.getvalue())
+        self.db.psql("""
+            revoke select on supabase_migrations.schema_migrations from authenticated;
+            alter table supabase_migrations.schema_migrations add column unknown_field text;
+        """)
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaises(GuardError):
+            PLAN.validate_before(capture(self.db))
+        self.assertIn('MIGRATION_TABLE_COLUMNS', output.getvalue())

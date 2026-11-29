@@ -14,7 +14,7 @@ from tools.orders_migration.locks import lock_sql
 from tools.services_migration import policy as services
 from tools.services_migration.state import application_digest_sql, digest_of, query
 from tools.trips_migration.policy import HEX64, PacketAdmission, checked_sources, require
-from tools.trips_migration.state import FINGERPRINT_SETTINGS_SQL, validate_history_table
+from tools.trips_migration.state import FINGERPRINT_SETTINGS_SQL
 
 
 LOCK = json.loads(Path(__file__).with_name('lock.json').read_text())
@@ -27,6 +27,8 @@ OPERATIONS = {
     '20261128212652': 'orbita_admin_api_exposure',
 }
 NEW_RELATIONS = ('driver_contacts', 'guest_contacts', 'tariffs', 'fare_routes')
+HISTORY_COLUMNS = [('version', 'text'), ('statements', 'text[]'), ('name', 'text')]
+MANAGED_HISTORY_COLUMNS = [('created_by', 'text'), ('idempotency_key', 'text'), ('rollback', 'text[]')]
 
 
 def catalogue_objects(catalogue):
@@ -77,17 +79,21 @@ PACKET = PreviewAdmission(LOCK, CLOUD, 'Орбита Admin MVP: ', 'admin-mvp', 
 def rows_sql():
     # Keep the accepted price column out of the legacy row comparison.
     # Include all pre-existing scoped rows/sequences, including queued Push and audit.
-    row_xml = """query_to_xml(format(case
+    row_xml = f"""query_to_xml(format(case
         when c.relkind='S' then 'select jsonb_build_array(last_value,is_called) from %I.%I'
         when n.nspname='public' and c.relname='orbita_orders' then
           'select coalesce(jsonb_agg(to_jsonb(t)-''fare_kopecks'' order by t.id),''[]'') from %I.%I t'
+        when n.nspname='supabase_migrations' then
+          'select coalesce(jsonb_agg(to_jsonb(t) order by t.version),''[]'') from %I.%I t
+           where t.version <> ''{LOCK["version"]}'''
         else 'select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text collate "C"),''[]'') from %I.%I t'
         end,n.nspname,c.relname),true,false,'')"""
     return f"""select coalesce(jsonb_object_agg(n.nspname||'.'||c.relname,
       {digest_of(row_xml)}), '{{}}')
       from pg_class c join pg_namespace n on n.oid=c.relnamespace
-      where n.nspname in ({quoted(CLOUD['schemas'])}) and n.nspname <> 'supabase_migrations'
+      where n.nspname in ({quoted(CLOUD['schemas'])})
       and c.relkind in ('r','p','S')
+      and (n.nspname <> 'supabase_migrations' or c.relname='schema_migrations')
       and not (n.nspname='orbita_admin_private' and c.relname in ({quoted(NEW_RELATIONS)}))"""
 
 
@@ -122,6 +128,24 @@ def protected_hash(db):
     return query(db, preserved_sql())
 
 
+def history_table_failures(doc):
+    tables = [row for row in doc['catalog']['relations'] if row[0] == 'supabase_migrations']
+    if len(tables) != 1 or tables[0][1] != 'schema_migrations':
+        return ['MIGRATION_TABLE_RELATIONS']
+    table = tables[0]
+    columns = table[7]
+    shape = [(column[0], column[1]) for column in columns]
+    checks = {
+        'MIGRATION_TABLE_OWNER_OR_KIND': table[2:4] == ['r', 'postgres'],
+        'MIGRATION_TABLE_COLUMNS': shape in (HISTORY_COLUMNS, HISTORY_COLUMNS + MANAGED_HISTORY_COLUMNS)
+        and all(column[2] is False for column in columns[3:]),
+        'MIGRATION_TABLE_PRIMARY_KEY': 'PRIMARY KEY (version)' in (table[8] or []),
+        'MIGRATION_TABLE_CLIENT_ACL': not any(
+            acl[0] in ('PUBLIC', 'anon', 'authenticated', 'service_role') for acl in table[4]),
+    }
+    return [code for code, passed in checks.items() if not passed]
+
+
 def baseline_failures(doc):
     failures = []
     records = doc['history']
@@ -151,10 +175,7 @@ def baseline_failures(doc):
         validate_host_rls(doc['host_rls'], orders_reference('host_rls'))
     except GuardError:
         failures.append('HOST_RLS')
-    try:
-        validate_history_table(doc)
-    except GuardError:
-        failures.append('MIGRATION_TABLE_CATALOGUE')
+    failures.extend(history_table_failures(doc))
     return failures
 
 
