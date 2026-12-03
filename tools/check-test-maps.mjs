@@ -6,6 +6,7 @@ const origin = 'https://admin-test.example.net';
 const routing = { path: '/v1/routing', waypoints: '55.0,82.43|55.01,82.44' };
 const tile = { path: '/v1/tile/osm-carto/1/1/0.png' };
 const address = { path: '/v1/geocode/autocomplete', text: 'Чик, Комсомольская' };
+const reverse = { path: '/v1/geocode/reverse', lat: '55.0', lon: '82.43' };
 
 function call(path, options = {}) {
   return fetch(project + path, {
@@ -18,6 +19,25 @@ function maps(query, options) {
 }
 
 class CheckError extends Error {}
+
+function verifyContract(condition, step) {
+  if (!condition) throw new CheckError(`${step}: invalid response contract`);
+}
+
+function isCoordinatePair(longitude, latitude) {
+  return Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
+    Number.isFinite(latitude) && Math.abs(latitude) <= 90;
+}
+
+async function checkAddress(query, headers, step) {
+  const response = await expectStatus(await maps(query, { headers }), 200, step);
+  const { results } = await response.json();
+  verifyContract(Array.isArray(results) && results.some(place =>
+    typeof place?.formatted === 'string' && place.formatted.trim() !== '' &&
+    isCoordinatePair(place.lon, place.lat) &&
+    Math.abs(place.lon - Number(reverse.lon)) < 0.1 && Math.abs(place.lat - Number(reverse.lat)) < 0.1
+  ), step);
+}
 
 async function expectStatus(response, expected, step) {
   if (response.status === expected) return response;
@@ -59,17 +79,29 @@ async function checkAuthenticated() {
   const headers = { apikey: publishable, Authorization: 'Bearer ' + token };
   try {
     const image = await expectStatus(await maps(tile, { headers }), 200, 'Tile');
-    assert.equal(image.headers.get('content-type'), 'image/png');
     const bytes = new Uint8Array(await image.arrayBuffer());
-    assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-    const places = await expectStatus(await maps(address, { headers }), 200, 'Address search');
-    assert.ok(Array.isArray((await places.json()).results));
+    const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+    verifyContract(image.headers.get('content-type') === 'image/png' && bytes.length >= 33 &&
+      pngHeader.every((value, index) => bytes[index] === value), 'Tile');
+    await checkAddress(reverse, headers, 'Reverse geocoding');
+    await checkAddress(address, headers, 'Address search');
     const route = await expectStatus(await maps(routing, { headers: { ...headers, Origin: origin } }), 200, 'Route');
-    assert.equal(route.headers.get('Access-Control-Allow-Origin'), '*');
     const result = await route.json();
-    assert.equal(result.type, 'FeatureCollection');
-    assert.ok(result.features?.[0]?.properties?.distance > 0);
-    console.log('Signed-in test account: PNG tile, address search and positive GeoJSON route passed.');
+    const feature = result.features?.[0];
+    const geometry = feature?.geometry;
+    const lines = geometry?.type === 'LineString' ? [geometry.coordinates] :
+      geometry?.type === 'MultiLineString' ? geometry.coordinates : null;
+    const distance = feature?.properties?.distance;
+    verifyContract(route.headers.get('Access-Control-Allow-Origin') === '*' &&
+      result.type === 'FeatureCollection' && feature?.type === 'Feature' &&
+      Array.isArray(lines) && lines.length > 0 && lines.every(line =>
+        Array.isArray(line) && line.length >= 2 && line.every(point =>
+          Array.isArray(point) && isCoordinatePair(point[0], point[1]))
+      ) && Number.isFinite(distance) && distance >= 500 && distance <= 50_000, 'Route');
+    const invalid = await expectStatus(await maps({ ...routing, waypoints: '91,82.43|55.01,82.44' }, { headers }),
+      400, 'Invalid coordinates');
+    verifyContract((await invalid.json())?.error === 'maps_unavailable', 'Invalid coordinates');
+    console.log(`Signed-in test account: PNG tile, reverse geocoding, address search, GeoJSON route (${Math.round(distance)} m), and HTTP 400 passed.`);
   } finally {
     await expectStatus(await call('/auth/v1/logout?scope=local', { method: 'POST', headers }), 204, 'Test sign-out');
   }
