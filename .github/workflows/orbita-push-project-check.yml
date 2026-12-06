@@ -1,0 +1,20 @@
+name: Orbita RuStore Project ID presence
+on:
+  push:
+    branches: [codex/orbita-secret-presence-check]
+    paths: ['.github/workflows/orbita-push-project-check.yml']
+permissions: {}
+jobs:
+  project-id:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check presence without supplying the variable value
+        env:
+          RUSTORE_PROJECT_ID_PRESENT: ${{ vars.ORBITA_RUSTORE_PUSH_PROJECT_ID != '' }}
+        run: |
+          case "$RUSTORE_PROJECT_ID_PRESENT" in
+            true) printf '::notice::ORBITA_RUSTORE_PUSH_PROJECT_ID is configured\n' ;;
+            false) printf '::notice::ORBITA_RUSTORE_PUSH_PROJECT_ID is unavailable\n'; exit 1 ;;
+            *) exit 1 ;;
+          esac
