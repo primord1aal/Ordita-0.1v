@@ -26,13 +26,14 @@ jobs:
           import os
           import re
           import subprocess
+          import tarfile
           import zipfile
           from pathlib import Path
           from tempfile import TemporaryDirectory
 
           repo = 'primord1aal/Ordita-0.1v'
-          run = 47617965899
-          source = '5b4a9598d6b1c04aadf04b87dfc243691914388b'
+          run = 47618356618
+          source = '53efa691435744f56f418e2bb374711f4b837ae4'
           certificate = '9d41b162f03383a0caaa75b4cbcbd77cf169ba1084932dd2482d9c039e715310'
           package = 'ru.orbita.taxi.dev'
           project = 'fjqghohhohgvwlmefdmo'
@@ -52,8 +53,10 @@ jobs:
 
           build = github(f'actions/runs/{run}')
           assert build['conclusion'] == 'success' and build['head_sha'] == source
+          assert build['head_branch'] == 'codex/orbita-admin-mvp-20261128'
+          artifacts = github(f'actions/runs/{run}/artifacts')['artifacts']
           [artifact] = [
-              item for item in github(f'actions/runs/{run}/artifacts')['artifacts']
+              item for item in artifacts
               if item['name'] == 'ORBITA-0.6.5-test-apk' and not item['expired']
           ]
           assert 0 < artifact['size_in_bytes'] < 250 * 1024**2
@@ -132,4 +135,35 @@ jobs:
           print(f'ANDROID={package} versionName=0.6.5 versionCode=2017 ABI=arm64-v8a')
           print(f'SUPABASE_TEST_REF={project}')
           print('RUSTORE_SDK_DEX=present; RUSTORE_SERVICE=enabled; RUSTORE_PROJECT_ID=matches')
+
+          [sources] = [item for item in artifacts if item['name'] == 'ORBITA-MVP-integration-sources' and not item['expired']]
+          assert 0 < sources['size_in_bytes'] < 1024**2
+          archive = subprocess.run(['gh','api',f"repos/{repo}/actions/artifacts/{sources['id']}/zip"],
+                                   check=True, capture_output=True, timeout=30).stdout
+          assert sources['digest'] == f'sha256:{hashlib.sha256(archive).hexdigest()}'
+          from io import BytesIO
+          with zipfile.ZipFile(BytesIO(archive)) as zipped:
+              assert zipped.read('SOURCE_SHA.txt').decode().strip() == source
+              hashes = {name.lstrip('./'): digest for digest,name in
+                        (line.split() for line in zipped.read('SHA256SUMS.txt').decode().splitlines())}
+              bundle = zipped.read('orbita-admin-https.tar.gz')
+              assert hashlib.sha256(bundle).hexdigest() == hashes['orbita-admin-https.tar.gz']
+          windows = Path(os.environ['RUNNER_TEMP']) / 'orbita-windows'
+          files = ['dist/index.html','dist/api.mjs','dist/app.mjs','dist/styles.css','dist/config.example.json',
+                   'deploy/serve-local.py','deploy/Start-Orbita.cmd','deploy/WINDOWS.md']
+          with tarfile.open(fileobj=BytesIO(bundle),mode='r:gz') as tar:
+              for name in files:
+                  member = tar.getmember(name)
+                  assert member.isfile() and member.size < 512 * 1024
+                  destination = windows / name
+                  destination.parent.mkdir(parents=True,exist_ok=True)
+                  destination.write_bytes(tar.extractfile(member).read())
+          (windows/'SOURCE_SHA.txt').write_text(source+'\n')
+          print('WINDOWS_DISPATCHER_PACKAGE=verified')
           PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ORBITA-0.6.5-windows-dispatcher
+          path: ${{ runner.temp }}/orbita-windows/
+          if-no-files-found: error
+          retention-days: 14
