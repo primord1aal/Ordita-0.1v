@@ -3,7 +3,7 @@ import { createAdminApi, validPublishableKey } from '../dist/api.mjs';
 const project = 'https://fjqghohhohgvwlmefdmo.supabase.co';
 const publicKey = process.env.SUPABASE_TEST_PUBLISHABLE_KEY;
 const mode = process.argv[2];
-const origin = 'https://admin-test.example.net';
+const origin = mode === 'anonymous-loopback' ? 'http://localhost:8770' : 'https://admin-test.example.net';
 const fixtureDriver = '00000000-0000-4000-8000-000000000000';
 
 class CheckError extends Error {}
@@ -79,9 +79,9 @@ async function checkAdmin() {
 
 try {
   if (!validPublishableKey(publicKey)) throw new CheckError('Test publishable key is missing or invalid.');
-  if (mode === 'anonymous') await checkAnonymous();
+  if (mode === 'anonymous' || mode === 'anonymous-loopback') await checkAnonymous();
   else if (mode === 'admin') await checkAdmin();
-  else throw new CheckError('Specify anonymous or admin.');
+  else throw new CheckError('Specify anonymous, anonymous-loopback or admin.');
 } catch (error) {
   if (error instanceof CheckError) console.error(error.message);
   else if (Number.isInteger(error?.status)) console.error(`Data API check failed (HTTP ${error.status}).`);

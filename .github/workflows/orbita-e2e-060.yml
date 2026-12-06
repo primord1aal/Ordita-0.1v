@@ -53,7 +53,7 @@ jobs:
           mkdir -p "$package"
           tar -czf "$package/orbita-admin-https.tar.gz" -C apps/orbita_admin \
             dist/index.html dist/styles.css dist/app.mjs dist/api.mjs dist/config.example.json \
-            deploy/nginx.conf.example deploy/check-data-api.mjs
+            deploy/nginx.conf.example deploy/check-data-api.mjs deploy/serve-local.py deploy/Start-Orbita.cmd deploy/WINDOWS.md
           tar -czf "$package/orbita-maps.tar.gz" -C supabase/functions/orbita-maps index.ts proxy.ts
           printf '%s\n' "$GITHUB_SHA" > "$package/SOURCE_SHA.txt"
           (cd "$package" && sha256sum orbita-admin-https.tar.gz orbita-maps.tar.gz > SHA256SUMS.txt)
@@ -79,7 +79,9 @@ jobs:
       - name: Реальный тестовый Data API без учётной записи
         env:
           SUPABASE_TEST_PUBLISHABLE_KEY: ${{ vars.SUPABASE_TEST_PUBLISHABLE_KEY }}
-        run: node apps/orbita_admin/deploy/check-data-api.mjs anonymous
+        run: |
+          node apps/orbita_admin/deploy/check-data-api.mjs anonymous
+          node apps/orbita_admin/deploy/check-data-api.mjs anonymous-loopback
   signing-check:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_signing_only && !inputs.verify_maps_only }}
     runs-on: ubuntu-24.04
