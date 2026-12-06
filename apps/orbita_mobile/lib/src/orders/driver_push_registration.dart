@@ -50,8 +50,9 @@ class DriverPushRegistration {
     if (_known &&
         !changedUser &&
         allowed == _authorization &&
-        allowed == _registered)
+        allowed == _registered) {
       return;
+    }
     if (changedUser) {
       _online = false;
       _askedPermission = false;
@@ -99,8 +100,9 @@ class DriverPushRegistration {
                 ? api.bindPassengerPushDevice(token)
                 : api.bindDriverPushDevice(token));
         if (!bound) {
-          if (_current(revision))
+          if (_current(revision)) {
             await _notifications(false, passenger: _asPassenger);
+          }
           return;
         }
         if (!_current(revision)) return;
@@ -118,8 +120,9 @@ class DriverPushRegistration {
       if (!_current(revision)) return;
       await _notifications(true, passenger: _asPassenger);
     } catch (_) {
-      if (_current(revision))
+      if (_current(revision)) {
         await _notifications(false, passenger: _asPassenger);
+      }
     }
   }
 

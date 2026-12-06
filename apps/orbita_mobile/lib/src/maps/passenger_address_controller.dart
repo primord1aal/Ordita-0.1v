@@ -173,8 +173,13 @@ class PassengerAddressController extends ChangeNotifier {
       item
         ..suggestions = results
         ..searched = true;
-      if (results.isEmpty)
-        item.message = special ? 'Подъезды к станции Чик пока не настроены.' : 'Адрес не найден. Уточните населённый пункт или выберите точку на карте.';
+      if (results.isEmpty) {
+        const station = 'Подъезды к станции Чик пока не настроены.';
+        const address =
+            'Адрес не найден. Уточните населённый пункт '
+            'или выберите точку на карте.';
+        item.message = special ? station : address;
+      }
     } on MapFailure catch (failure) {
       if (_current(generation)) item.message = failure.message;
     } catch (_) {
@@ -202,8 +207,9 @@ class PassengerAddressController extends ChangeNotifier {
               (a.longitude - current.longitude) *
                   (a.longitude - current.longitude);
     return [...points]..sort((a, b) {
-      if (a.roadAccessible != b.roadAccessible)
+      if (a.roadAccessible != b.roadAccessible) {
         return a.roadAccessible ? -1 : 1;
+      }
       final proximity = distance(a.point).compareTo(distance(b.point));
       return proximity != 0 ? proximity : a.label.compareTo(b.label);
     });

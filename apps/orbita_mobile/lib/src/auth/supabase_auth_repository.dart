@@ -372,8 +372,9 @@ class SupabaseAuthRepository
     final session = _sdk.auth.currentSession;
     if (session == null ||
         session.isExpired ||
-        session.user.id != current.user.id)
+        session.user.id != current.user.id) {
       return null;
+    }
     final started = await DriverPushRegistration.platformChannel
         .invokeMethod<bool>('startHeartbeat', {
           'projectUrl': configuration.url,
