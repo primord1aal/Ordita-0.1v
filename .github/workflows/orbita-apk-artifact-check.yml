@@ -28,6 +28,7 @@ jobs:
           import subprocess
           import tarfile
           import zipfile
+          from io import BytesIO
           from pathlib import Path
           from tempfile import TemporaryDirectory
 
@@ -141,13 +142,15 @@ jobs:
           archive = subprocess.run(['gh','api',f"repos/{repo}/actions/artifacts/{sources['id']}/zip"],
                                    check=True, capture_output=True, timeout=30).stdout
           assert sources['digest'] == f'sha256:{hashlib.sha256(archive).hexdigest()}'
-          from io import BytesIO
           with zipfile.ZipFile(BytesIO(archive)) as zipped:
               assert zipped.read('SOURCE_SHA.txt').decode().strip() == source
               hashes = {name.lstrip('./'): digest for digest,name in
                         (line.split() for line in zipped.read('SHA256SUMS.txt').decode().splitlines())}
+              assert set(hashes) == {'orbita-admin-https.tar.gz','orbita-maps.tar.gz',
+                                     'orbita-push.tar.gz','orbita-autonomy-sql.tar.gz'}
+              for name,digest in hashes.items():
+                  assert hashlib.sha256(zipped.read(name)).hexdigest() == digest
               bundle = zipped.read('orbita-admin-https.tar.gz')
-              assert hashlib.sha256(bundle).hexdigest() == hashes['orbita-admin-https.tar.gz']
           windows = Path(os.environ['RUNNER_TEMP']) / 'orbita-windows'
           files = ['dist/index.html','dist/api.mjs','dist/app.mjs','dist/styles.css','dist/config.example.json',
                    'deploy/serve-local.py','deploy/Start-Orbita.cmd','deploy/WINDOWS.md']
