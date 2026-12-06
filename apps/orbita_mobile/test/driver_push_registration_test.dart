@@ -154,24 +154,17 @@ void main() {
     },
   );
 
-  test(
-    'a build without a provider keeps the line and notification permission separate',
-    () async {
-      bridge((_) async => null);
-      final api = _DriverPushApi();
-      final device = FakeDevice();
-      final registration = DriverPushRegistration(
-        api,
-        device,
-        channel: channel,
-      );
-      addTearDown(registration.dispose);
-      registration.authorize(session);
-      registration.setConfirmedOnline(true);
-      await settle();
-      expect(api.bound, isEmpty);
-      expect(api.starts, 1);
-      expect(device.calls, isEmpty);
-    },
-  );
+  test('a build without a provider keeps the line and notification permission separate', () async {
+    bridge((_) async => null);
+    final api = _DriverPushApi();
+    final device = FakeDevice();
+    final registration = DriverPushRegistration(api, device, channel: channel);
+    addTearDown(registration.dispose);
+    registration.authorize(session);
+    registration.setConfirmedOnline(true);
+    await settle();
+    expect(api.bound, isEmpty);
+    expect(api.starts, 1);
+    expect(device.calls, isEmpty);
+  });
 }

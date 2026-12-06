@@ -168,6 +168,20 @@ class AdminMvpTests(unittest.TestCase):
         self.assertEqual(admin['active_orders'][0]['pickup_special_point_id'], 'chik_station_chik')
         self.assertEqual(len(admin['special_points']), 2)
 
+    def test_autonomy_bundle_retains_an_existing_guest_order_after_recovery(self):
+        order = self.call(self.guest_sql(uuid.uuid4()))
+        candidates = ('orbita_shift_recovery.sql', 'orbita_push_automatic.sql', 'orbita_passenger_push.sql',
+                      'orbita_map_budget_v2.sql', 'orbita_special_points.sql')
+        self.admin('begin;\n' + '\n'.join((phone.PROPOSALS / name).read_text() for name in candidates) + '\ncommit;')
+        self.online()
+        self.assertEqual(self.respond(self.offer())['order']['id'], order['order_id'])
+        self.assertEqual(self.admin('select public.orbita_driver_push_automatic_enabled();'), 'f')
+        for rollback in ('orbita_autonomy_rollback_additions.sql', 'orbita_shift_recovery_rollback.sql'):
+            self.apply_file(phone.PROPOSALS / rollback)
+        self.assertEqual(self.rpc('driver_poll', uid=base.D)['order']['id'], order['order_id'])
+        self.assertEqual(self.call('select orbita_admin_api.snapshot();')['active_orders'][0]['guest_phone'], GUEST)
+        self.assertEqual(self.admin('select count(*) from public.orbita_orders;'), '1')
+
     def call(self, sql, actor=base.A, role='authenticated', error=None):
         result, rows = self.client_raw(sql, uid=actor, role=role)
         if error:

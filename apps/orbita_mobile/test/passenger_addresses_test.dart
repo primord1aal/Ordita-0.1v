@@ -116,17 +116,14 @@ void main() {
     expect(controller.pickup.suggestions, isEmpty);
     expect(controller.destination.suggestions.single, examplePlace);
   });
-  test(
-    'Выбор подсказки сохраняет настоящие координаты; редактирование их сбрасывает',
-    () {
-      controller.select(AddressField.pickup, examplePlace);
-      expect(controller.pickup.text, examplePlace.label);
-      expect(controller.pickup.place!.point, examplePlace.point);
-      controller.edit(AddressField.pickup, '${examplePlace.label}а');
-      expect(controller.pickup.place, isNull);
-      expect(controller.destination.text, isEmpty);
-    },
-  );
+  test('Выбор подсказки сохраняет настоящие координаты; редактирование их сбрасывает', () {
+    controller.select(AddressField.pickup, examplePlace);
+    expect(controller.pickup.text, examplePlace.label);
+    expect(controller.pickup.place!.point, examplePlace.point);
+    controller.edit(AddressField.pickup, '${examplePlace.label}а');
+    expect(controller.pickup.place, isNull);
+    expect(controller.destination.text, isEmpty);
+  });
   test(
     'Обратный поиск не переносит выбранную точку на соседний адрес',
     () async {

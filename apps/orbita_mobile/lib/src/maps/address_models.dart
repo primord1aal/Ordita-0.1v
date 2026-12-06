@@ -51,8 +51,7 @@ class MapFailure implements Exception {
       'Картографический сервис не ответил. Попробуйте ещё раз.',
     MapFailureKind.limit =>
       'Сервис карт временно ограничил запросы. Попробуйте позже.',
-    MapFailureKind.invalid || MapFailureKind.unavailable =>
-      'Не удалось получить адрес. Можно выбрать точку или ввести адрес вручную.',
+    MapFailureKind.invalid || MapFailureKind.unavailable => 'Не удалось получить адрес. Можно выбрать точку или ввести адрес вручную.',
     MapFailureKind.cancelled => 'Запрос отменён.',
     MapFailureKind.storage =>
       'Не удалось сохранить настройку в защищённом хранилище.',

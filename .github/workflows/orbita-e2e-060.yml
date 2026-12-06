@@ -58,7 +58,8 @@ jobs:
           tar -czf "$package/orbita-push.tar.gz" -C supabase/functions/orbita-driver-push index.ts worker.ts
           tar -czf "$package/orbita-autonomy-sql.tar.gz" -C supabase/proposals \
             orbita_shift_recovery.sql orbita_shift_recovery_rollback.sql orbita_push_automatic.sql \
-            orbita_passenger_push.sql orbita_map_budget_v2.sql orbita_special_points.sql
+            orbita_passenger_push.sql orbita_map_budget_v2.sql orbita_special_points.sql \
+            orbita_autonomy_rollback_additions.sql
           printf '%s\n' "$GITHUB_SHA" > "$package/SOURCE_SHA.txt"
           (cd "$package" && sha256sum ./*.tar.gz > SHA256SUMS.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

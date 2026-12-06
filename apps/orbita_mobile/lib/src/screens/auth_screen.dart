@@ -265,9 +265,8 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
                 child: Text(
                   initials,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleMedium?.copyWith(color: palette.accent),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(color: palette.accent),
                 ),
               ),
               const SizedBox(width: 14),
@@ -278,9 +277,8 @@ class _AuthScreenState extends State<AuthScreen> {
                     Text(name, style: Theme.of(context).textTheme.titleMedium),
                     Text(
                       role,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodyMedium?.copyWith(color: palette.muted),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: palette.muted),
                     ),
                   ],
                 ),
@@ -300,8 +298,7 @@ class _AuthScreenState extends State<AuthScreen> {
       icon: Icons.check,
       confirmed: true,
       title: 'Администратор',
-      message:
-          'Права подтверждены. Пассажирские и водительские действия для этого аккаунта недоступны.',
+      message: 'Права подтверждены. Пассажирские и водительские действия для этого аккаунта недоступны.',
       primary: widget.diagnosticsEnabled && kDebugMode
           ? FullWidthAction(
               'Проверка устройства',
@@ -387,9 +384,8 @@ class _AuthScreenState extends State<AuthScreen> {
             const SizedBox(height: 8),
             Text(
               'Войди в свой аккаунт',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: OrbitaPalette.of(context).muted,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: OrbitaPalette.of(context).muted),
             ),
           ],
           if (message != null) ...[
@@ -585,9 +581,8 @@ class _AuthStateCard extends StatelessWidget {
               message,
               key: const Key('auth-status'),
               textAlign: TextAlign.center,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: palette.muted),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: palette.muted),
             ),
           ),
           const SizedBox(height: 18),

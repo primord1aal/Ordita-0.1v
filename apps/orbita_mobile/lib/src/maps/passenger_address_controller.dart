@@ -47,9 +47,16 @@ class PassengerAddressController extends ChangeNotifier {
   static final _stationQuery = RegExp(
     r'(?:^|\s)(?:станци[яию]|вокзал|жд|ж\s+д)(?:\s|$)',
   );
-  static bool _isStationQuery(String query) => _stationQuery.hasMatch(
-    query.toLowerCase().replaceAll(RegExp(r'[^а-яё\s]'), ' '),
-  );
+  static bool _isStationQuery(String query) {
+    final normalized = query
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^а-яё]+'), ' ')
+        .trim();
+    const aliases = {'станция', 'вокзал', 'жд', 'ж д'};
+    return aliases.contains(normalized) ||
+        (_stationQuery.hasMatch(normalized) &&
+            normalized.split(' ').contains('чик'));
+  }
   bool get pickupFromLocation => _pickupFromLocation;
   Timer? _timer;
   bool get enabled => _enabled && _foreground && !_disposed;
@@ -166,9 +173,7 @@ class PassengerAddressController extends ChangeNotifier {
         ..suggestions = results
         ..searched = true;
       if (results.isEmpty)
-        item.message = special
-            ? 'Подъезды к станции Чик пока не настроены.'
-            : 'Адрес не найден. Уточните населённый пункт или выберите точку на карте.';
+        item.message = special ? 'Подъезды к станции Чик пока не настроены.' : 'Адрес не найден. Уточните населённый пункт или выберите точку на карте.';
     } on MapFailure catch (failure) {
       if (_current(generation)) item.message = failure.message;
     } catch (_) {
