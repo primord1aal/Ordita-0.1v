@@ -57,6 +57,7 @@ class PassengerAddressController extends ChangeNotifier {
         (_stationQuery.hasMatch(normalized) &&
             normalized.split(' ').contains('чик'));
   }
+
   bool get pickupFromLocation => _pickupFromLocation;
   Timer? _timer;
   bool get enabled => _enabled && _foreground && !_disposed;
