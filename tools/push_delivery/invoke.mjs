@@ -1,9 +1,10 @@
 import { pathToFileURL } from 'node:url';
 
-const endpoint = 'https://fjqghohhohgvwlmefdmo.supabase.co/functions/v1/orbita-driver-push';
+export const projectRef = 'fjqghohhohgvwlmefdmo';
+export const endpoint = `https://${projectRef}.supabase.co/functions/v1/orbita-driver-push`;
 const counters = ['provider_accepted', 'retry', 'discarded', 'unconfirmed'];
 
-async function readCounters(response) {
+export async function readWorkerJson(response) {
   if (!response.body) throw new Error('INVALID_WORKER_RESPONSE');
   const stream = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -17,13 +18,7 @@ async function readCounters(response) {
       if (size > 1024) throw new Error('oversized response');
       text += decoder.decode(value, { stream: true });
     }
-    const counts = JSON.parse(text + decoder.decode());
-    if (counts === null || typeof counts !== 'object' || Object.keys(counts).length !== counters.length ||
-        !counters.every(key => Number.isInteger(counts[key]) && counts[key] >= 0 && counts[key] <= 8) ||
-        counters.reduce((sum, key) => sum + counts[key], 0) > 8 || counts.unconfirmed !== 0) {
-      throw new Error('invalid counters');
-    }
-    return counts;
+    return JSON.parse(text + decoder.decode());
   } catch {
     throw new Error('INVALID_WORKER_RESPONSE');
   } finally {
@@ -55,7 +50,13 @@ export async function invokeWorker(env, request = fetch) {
     void response.body?.cancel().catch(() => {});
     throw new Error(response.status === 401 || response.status === 403 ? 'WORKER_ACCESS_DENIED' : 'WORKER_REQUEST_FAILED');
   }
-  return readCounters(response);
+  const counts = await readWorkerJson(response);
+  if (counts === null || typeof counts !== 'object' || Object.keys(counts).length !== counters.length ||
+      !counters.every(key => Number.isInteger(counts[key]) && counts[key] >= 0 && counts[key] <= 8) ||
+      counters.reduce((sum, key) => sum + counts[key], 0) > 8 || counts.unconfirmed !== 0) {
+    throw new Error('INVALID_WORKER_RESPONSE');
+  }
+  return counts;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
