@@ -218,6 +218,7 @@ function renderBoard() {
 
 function show(board) {
   visibleBoard = board;
+  renderStationChoices(board.snapshot.special_points ?? []);
   renderBoard();
   element('updated-at').textContent = 'Данные на ' + timeFormat.format(new Date(board.snapshot.captured_at));
   element('data').hidden = false;
@@ -231,6 +232,7 @@ function clearData() {
     panel.count.textContent = '';
   }
   phoneForm.reset();
+  renderStationChoices([]);
   updatePhoneType();
   phoneResult.textContent = '';
   closeVehicle();
@@ -591,6 +593,34 @@ function phonePoint(prefix) {
   };
 }
 
+function renderStationChoices(points) {
+  for (const prefix of ['pickup', 'destination']) {
+    const select = element(prefix + '-station');
+    const previous = select.value;
+    select.replaceChildren(new Option('Выбрать сторону', ''),
+      ...points.map(point => new Option(point.address, point.point_id)));
+    select.value = points.some(point => point.point_id === previous) ? previous : '';
+    select.disabled = points.length !== 2;
+    element(prefix + '-station-label').hidden = select.disabled;
+    updateStationPoint(prefix, points);
+  }
+}
+
+function updateStationPoint(prefix, points) {
+  const selection = element(prefix + '-station').value;
+  const point = selection ? points.find(item => item.point_id === selection) : null;
+  for (const field of ['address', 'latitude', 'longitude']) {
+    const input = element(prefix + '-' + field);
+    if (point) input.value = point[field];
+    input.readOnly = !!point;
+  }
+}
+
+for (const prefix of ['pickup', 'destination']) {
+  element(prefix + '-station').addEventListener('change', () =>
+    updateStationPoint(prefix, visibleBoard?.snapshot.special_points ?? []));
+}
+
 function updatePhoneType() {
   const guest = visibleBoard?.snapshot.admin_mvp_enabled === true && guestChoice.checked;
   const passenger = element('phone-passenger');
@@ -637,6 +667,7 @@ phoneForm.addEventListener('submit', event => {
     order => {
       phoneIntent = null;
       phoneForm.reset();
+      renderStationChoices(visibleBoard?.snapshot.special_points ?? []);
       updatePhoneType();
       phoneResult.textContent = 'Заказ ' + order.order_id.slice(0, 8) + ' · ' + states[order.status];
     },

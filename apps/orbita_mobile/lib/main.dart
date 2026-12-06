@@ -17,7 +17,10 @@ Future<void> main() async {
       device: AndroidDeviceGateway(),
       authRepository: auth,
       mapSettings: auth is SupabaseAuthRepository
-          ? MapSettings.managed(auth.mapRequest)
+          ? MapSettings.managed(
+              auth.mapRequest,
+              specialPoints: auth.specialPoints,
+            )
           : MapSettings(),
     ),
   );

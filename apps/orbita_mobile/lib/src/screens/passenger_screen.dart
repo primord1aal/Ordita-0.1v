@@ -182,11 +182,17 @@ class _PassengerScreenState extends State<PassengerScreen> {
       widget.dispatch?.pending != null;
   AddressPlace? _place(AddressField field) {
     final trip = widget.dispatch?.state?.trip;
-    if (trip?.active == true) {
+    if (trip != null && trip.active) {
       final point = field == AddressField.pickup
-          ? trip!.pickup
-          : trip!.destination;
-      return AddressPlace(point.address, point.point);
+          ? trip.pickup
+          : trip.destination;
+      return AddressPlace(
+        point.address,
+        point.point,
+        specialPointId: field == AddressField.pickup
+            ? trip.pickupSpecialPointId
+            : trip.destinationSpecialPointId,
+      );
     }
     return _controller.draft(field).place;
   }

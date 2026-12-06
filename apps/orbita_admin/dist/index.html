@@ -202,6 +202,9 @@
           <div class="phone-points">
             <fieldset>
               <legend>Откуда</legend>
+              <label id="pickup-station-label" hidden>Станция Чик
+                <select id="pickup-station" disabled><option value="">Выбрать сторону</option></select>
+              </label>
               <label>Адрес подачи
                 <input id="pickup-address" type="text" maxlength="500" required autocomplete="off">
               </label>
@@ -216,6 +219,9 @@
             </fieldset>
             <fieldset>
               <legend>Куда</legend>
+              <label id="destination-station-label" hidden>Станция Чик
+                <select id="destination-station" disabled><option value="">Выбрать сторону</option></select>
+              </label>
               <label>Адрес назначения
                 <input id="destination-address" type="text" maxlength="500" required autocomplete="off">
               </label>

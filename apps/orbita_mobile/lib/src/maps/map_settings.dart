@@ -22,13 +22,18 @@ class SecureMapKeyStore implements MapKeyStore {
 }
 
 class MapSettings extends ChangeNotifier {
-  MapSettings({this.store, String initialKey = '', this.transportFactory})
-    : _key = initialKey;
-  MapSettings.managed(MapRequestProxy proxy)
+  MapSettings({
+    this.store,
+    String initialKey = '',
+    this.transportFactory,
+    this.specialPoints,
+  }) : _key = initialKey;
+  MapSettings.managed(MapRequestProxy proxy, {this.specialPoints})
     : store = null,
       _key = 'orbita_managed_maps_v1',
       transportFactory = (() => GeoapifyTransport(proxy: proxy));
   final GeoapifyTransport Function()? transportFactory;
+  final Future<List<AddressPlace>> Function()? specialPoints;
   GeoapifyTransport transport() =>
       transportFactory?.call() ?? GeoapifyTransport();
   final MapKeyStore? store;

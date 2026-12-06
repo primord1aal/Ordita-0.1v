@@ -47,6 +47,47 @@ void main() {
     settings.dispose();
   });
 
+  testWidgets('Станция находит обе стороны локально и ждёт выбора', (
+    tester,
+  ) async {
+    const chik = AddressPlace(
+      'Ж/Д станция Чик — со стороны Чика',
+      GeoPoint(55, 82),
+      specialPointId: 'chik_station_chik',
+    );
+    const other = AddressPlace(
+      'Ж/Д станция Чик — со стороны Прокудского',
+      GeoPoint(55.01, 82.02),
+      specialPointId: 'chik_station_prokudskoye',
+      roadAccessible: false,
+    );
+    var loads = 0;
+    final stations = MapSettings(
+      initialKey: fakeMapKey,
+      specialPoints: () async {
+        loads++;
+        return const [other, chik];
+      },
+    );
+    final search = PassengerAddressController(
+      stations,
+      serviceFactory: (_) => service,
+    );
+    addTearDown(stations.dispose);
+    addTearDown(search.dispose);
+    for (final query in ['станция Чик', 'вокзал', 'ЖД', 'Ж/Д']) {
+      search.edit(AddressField.pickup, query);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(search.pickup.suggestions, [chik, other]);
+      expect(search.pickup.place, isNull);
+    }
+    search.select(AddressField.pickup, other);
+    expect(search.pickup.place?.specialPointId, other.specialPointId);
+    expect(loads, 1);
+    expect(service.queries, isEmpty);
+  });
+
   testWidgets('Подсказки ждут окончания ввода и трёх символов', (tester) async {
     controller.edit(AddressField.pickup, 'Чи');
     await tester.pump(const Duration(seconds: 1));
@@ -75,14 +116,17 @@ void main() {
     expect(controller.pickup.suggestions, isEmpty);
     expect(controller.destination.suggestions.single, examplePlace);
   });
-  test('Выбор подсказки сохраняет настоящие координаты; редактирование их сбрасывает', () {
-    controller.select(AddressField.pickup, examplePlace);
-    expect(controller.pickup.text, examplePlace.label);
-    expect(controller.pickup.place!.point, examplePlace.point);
-    controller.edit(AddressField.pickup, '${examplePlace.label}а');
-    expect(controller.pickup.place, isNull);
-    expect(controller.destination.text, isEmpty);
-  });
+  test(
+    'Выбор подсказки сохраняет настоящие координаты; редактирование их сбрасывает',
+    () {
+      controller.select(AddressField.pickup, examplePlace);
+      expect(controller.pickup.text, examplePlace.label);
+      expect(controller.pickup.place!.point, examplePlace.point);
+      controller.edit(AddressField.pickup, '${examplePlace.label}а');
+      expect(controller.pickup.place, isNull);
+      expect(controller.destination.text, isEmpty);
+    },
+  );
   test(
     'Обратный поиск не переносит выбранную точку на соседний адрес',
     () async {

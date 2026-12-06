@@ -145,6 +145,29 @@ class AdminMvpTests(unittest.TestCase):
                    "delete from orbita_mobile_private.map_budget where bucket like 'trip:%';")
         self.assertEqual(self.admin(route), 'f')
 
+    def test_station_catalog_is_atomic_and_ids_follow_the_selected_order(self):
+        self.apply_file(phone.PROPOSALS / 'orbita_special_points.sql')
+        self.assertEqual(self.admin('select orbita_mobile_private.special_point_catalog();'), '[]')
+        one = {**base.PICKUP, 'address': 'Ж/Д станция Чик — со стороны Чика'}
+        two = {**base.DESTINATION, 'address': 'Ж/Д станция Чик — со стороны Прокудского'}
+        catalog = 'orbita_mobile_private.special_points'
+        self.admin(f"insert into {catalog} values('chik_station_chik',{base.point_sql(one)},true);")
+        self.assertEqual(self.admin('select orbita_mobile_private.special_point_catalog();'), '[]')
+        self.admin(f"insert into {catalog} values('chik_station_prokudskoye',{base.point_sql(two)},false);")
+        self.assertEqual(self.admin('select jsonb_array_length(orbita_mobile_private.special_point_catalog());'), '2')
+        self.call('select public.orbita_special_points();', actor=base.B, role='anon', error='permission denied')
+        self.online()
+        created = self.rpc('create', {'request_id': str(uuid.uuid4()), 'pickup': one, 'destination': two}, uid=base.B)
+        self.assertEqual(created['order']['pickup'], one)
+        self.assertEqual(created['order']['pickup_special_point_id'], 'chik_station_chik')
+        offer = self.offer(base.D)
+        accepted = self.respond(offer, driver=base.D)['order']
+        self.assertEqual(accepted['destination'], two)
+        self.assertEqual(accepted['destination_special_point_id'], 'chik_station_prokudskoye')
+        admin = self.call('select orbita_admin_api.snapshot();')
+        self.assertEqual(admin['active_orders'][0]['pickup_special_point_id'], 'chik_station_chik')
+        self.assertEqual(len(admin['special_points']), 2)
+
     def call(self, sql, actor=base.A, role='authenticated', error=None):
         result, rows = self.client_raw(sql, uid=actor, role=role)
         if error:

@@ -42,6 +42,14 @@ class PassengerAddressController extends ChangeNotifier {
   int _pickupInputRevision = 0;
   int get pickupInputRevision => _pickupInputRevision;
   bool _pickupFromLocation = false;
+  GeoPoint? _lastLocation;
+  List<AddressPlace>? _specialPoints;
+  static final _stationQuery = RegExp(
+    r'(?:^|\s)(?:станци[яию]|вокзал|жд|ж\s+д)(?:\s|$)',
+  );
+  static bool _isStationQuery(String query) => _stationQuery.hasMatch(
+    query.toLowerCase().replaceAll(RegExp(r'[^а-яё\s]'), ' '),
+  );
   bool get pickupFromLocation => _pickupFromLocation;
   Timer? _timer;
   bool get enabled => _enabled && _foreground && !_disposed;
@@ -74,7 +82,7 @@ class PassengerAddressController extends ChangeNotifier {
     activeField = field;
     final item = draft(field);
     if (item.place == null &&
-        item.text.trim().length >= 3 &&
+        (item.text.trim().length >= 3 || _isStationQuery(item.text)) &&
         item.suggestions.isEmpty) {
       _schedule(field);
     }
@@ -122,7 +130,9 @@ class PassengerAddressController extends ChangeNotifier {
   void _schedule(AddressField field) {
     _timer?.cancel();
     final item = draft(field);
-    if (enabled && settings.configured && item.text.trim().length >= 3) {
+    if (enabled &&
+        (settings.configured && item.text.trim().length >= 3 ||
+            _isStationQuery(item.text))) {
       _timer = Timer(debounce, () => searchNow(field));
     }
   }
@@ -134,7 +144,9 @@ class PassengerAddressController extends ChangeNotifier {
     _cancel();
     activeField = field;
     final query = item.text.trim();
-    if (!settings.configured || query.length < 3 || query.length > 250) {
+    final special = _isStationQuery(query);
+    if ((!special && (!settings.configured || query.length < 3)) ||
+        query.length > 250) {
       notifyListeners();
       return;
     }
@@ -146,12 +158,17 @@ class PassengerAddressController extends ChangeNotifier {
       ..searched = false;
     notifyListeners();
     try {
-      final results = await _service.search(query);
+      final results = special
+          ? await _lookupSpecialPoints()
+          : await _service.search(query);
       if (!_current(generation)) return;
       item
         ..suggestions = results
         ..searched = true;
-      if (results.isEmpty) item.message = 'Адрес не найден. Уточните населённый пункт или выберите точку на карте.';
+      if (results.isEmpty)
+        item.message = special
+            ? 'Подъезды к станции Чик пока не настроены.'
+            : 'Адрес не найден. Уточните населённый пункт или выберите точку на карте.';
     } on MapFailure catch (failure) {
       if (_current(generation)) item.message = failure.message;
     } catch (_) {
@@ -164,6 +181,26 @@ class PassengerAddressController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  Future<List<AddressPlace>> _lookupSpecialPoints() async {
+    final loader = settings.specialPoints;
+    if (loader == null) return const [];
+    final points = _specialPoints ?? await loader();
+    if (points.length != 2) return const [];
+    _specialPoints = points;
+    final current = _lastLocation;
+    double distance(GeoPoint a) => current == null
+        ? 0
+        : (a.latitude - current.latitude) * (a.latitude - current.latitude) +
+              (a.longitude - current.longitude) *
+                  (a.longitude - current.longitude);
+    return [...points]..sort((a, b) {
+      if (a.roadAccessible != b.roadAccessible)
+        return a.roadAccessible ? -1 : 1;
+      final proximity = distance(a.point).compareTo(distance(b.point));
+      return proximity != 0 ? proximity : a.label.compareTo(b.label);
+    });
   }
 
   void select(AddressField field, AddressPlace place) {
@@ -192,6 +229,7 @@ class PassengerAddressController extends ChangeNotifier {
     bool replace = false,
   }) async {
     if (!enabled || !point.valid) return;
+    _lastLocation = point;
     if (!replace &&
         !_pickupFromLocation &&
         (pickup.text.isNotEmpty || pickup.place != null)) {

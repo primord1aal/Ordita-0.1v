@@ -16,9 +16,16 @@ class GeoPoint {
 const localMapCenter = GeoPoint(55.0, 82.43);
 
 class AddressPlace {
-  const AddressPlace(this.label, this.point);
+  const AddressPlace(
+    this.label,
+    this.point, {
+    this.specialPointId,
+    this.roadAccessible = true,
+  });
   final String label;
   final GeoPoint point;
+  final String? specialPointId;
+  final bool roadAccessible;
 }
 
 enum MapFailureKind {
@@ -44,7 +51,8 @@ class MapFailure implements Exception {
       'Картографический сервис не ответил. Попробуйте ещё раз.',
     MapFailureKind.limit =>
       'Сервис карт временно ограничил запросы. Попробуйте позже.',
-    MapFailureKind.invalid || MapFailureKind.unavailable => 'Не удалось получить адрес. Можно выбрать точку или ввести адрес вручную.',
+    MapFailureKind.invalid || MapFailureKind.unavailable =>
+      'Не удалось получить адрес. Можно выбрать точку или ввести адрес вручную.',
     MapFailureKind.cancelled => 'Запрос отменён.',
     MapFailureKind.storage =>
       'Не удалось сохранить настройку в защищённом хранилище.',

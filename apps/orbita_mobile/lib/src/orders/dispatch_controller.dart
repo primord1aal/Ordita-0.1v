@@ -23,6 +23,9 @@ class Trip {
       fareKopecks = data['fare_kopecks'] as int?,
       pickup = _point(data['pickup']),
       destination = _point(data['destination']),
+      pickupSpecialPointId = data['pickup_special_point_id'] as String?,
+      destinationSpecialPointId =
+          data['destination_special_point_id'] as String?,
       status = data['status'] as String,
       cancellationReason = data['cancellation_reason'] as String?,
       expiresAt = DateTime.parse(data['expires_at'] as String),
@@ -36,6 +39,7 @@ class Trip {
   final String id, requestId, status;
   final String? passengerId, driverId, cancellationReason;
   final OrderPoint pickup, destination;
+  final String? pickupSpecialPointId, destinationSpecialPointId;
   final DateTime expiresAt;
   final int version;
   final int? fareKopecks;

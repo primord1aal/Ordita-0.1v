@@ -84,12 +84,25 @@ function validRows(rows, verify) {
 function checkedSnapshot(data) {
   if (!data || data.contract_version !== 1 || !timestamp(data.captured_at) ||
       (data.tariffs !== undefined && !validTariffs(data.tariffs)) ||
+      (data.special_points !== undefined && !validSpecialPoints(data.special_points)) ||
       !validRows(data.active_orders, validActive) || !validRows(data.history, validHistory) ||
       !validRows(data.queue, validQueue) || !data.truncated ||
       !SNAPSHOT_KEYS.every(key => typeof data.truncated[key] === 'boolean')) {
     throw new AdminApiError('invalid-response');
   }
   return data;
+}
+
+function validSpecialPoints(points) {
+  if (!Array.isArray(points)) return false;
+  if (points.length === 0) return true;
+  const labels = new Map([
+    ['chik_station_chik', 'Ж/Д станция Чик — со стороны Чика'],
+    ['chik_station_prokudskoye', 'Ж/Д станция Чик — со стороны Прокудского'],
+  ]);
+  return points.length === 2 && points.every(point =>
+    validPoint(point) && labels.get(point.point_id) === point.address &&
+    typeof point.road_accessible === 'boolean' && labels.delete(point.point_id));
 }
 
 function checkedOperations(data) {

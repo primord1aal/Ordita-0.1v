@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart' as sdk;
 
 import '../backend/test_backend_configuration.dart';
+import '../maps/address_models.dart';
 import '../orders/driver_push_registration.dart';
 import '../services/session_store.dart';
 import 'auth_repository.dart';
@@ -289,6 +290,47 @@ class SupabaseAuthRepository
 
   bool _hasBoundPushDevice = false;
   bool _hasBoundPassengerDevice = false;
+
+  Future<List<AddressPlace>> specialPoints() async {
+    final generation = _generation;
+    if (_sdk.auth.currentSession == null) return const [];
+    final data = await _sdk.rpc('orbita_special_points');
+    _current(generation);
+    if (data is! List || data.length != 2) return const [];
+    const labels = {
+      'chik_station_chik': 'Ж/Д станция Чик — со стороны Чика',
+      'chik_station_prokudskoye': 'Ж/Д станция Чик — со стороны Прокудского',
+    };
+    final used = <String>{};
+    final places = <AddressPlace>[];
+    for (final entry in data) {
+      if (entry is! Map) return const [];
+      final id = entry['point_id'];
+      final lat = entry['latitude'];
+      final lon = entry['longitude'];
+      final access = entry['road_accessible'];
+      if (id is! String ||
+          labels[id] == null ||
+          !used.add(id) ||
+          entry['address'] != labels[id] ||
+          lat is! num ||
+          lon is! num ||
+          access is! bool) {
+        return const [];
+      }
+      final point = GeoPoint(lat.toDouble(), lon.toDouble());
+      if (!point.valid) return const [];
+      places.add(
+        AddressPlace(
+          labels[id]!,
+          point,
+          specialPointId: id,
+          roadAccessible: access,
+        ),
+      );
+    }
+    return List.unmodifiable(places);
+  }
 
   @override
   Future<bool> bindDriverPushDevice(String? token) async {
