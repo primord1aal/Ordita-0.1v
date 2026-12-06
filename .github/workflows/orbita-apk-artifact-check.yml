@@ -1,4 +1,4 @@
-name: Orbita 0.6.4 APK artifact verification
+name: Orbita 0.6.5 APK artifact verification
 on:
   push:
     branches: [codex/orbita-secret-presence-check]
@@ -31,12 +31,12 @@ jobs:
           from tempfile import TemporaryDirectory
 
           repo = 'primord1aal/Ordita-0.1v'
-          run = 47605036757
-          source = '0aeae31b18a2088c9fa8718855a9d21e6b44a497'
+          run = 47617965899
+          source = '5b4a9598d6b1c04aadf04b87dfc243691914388b'
           certificate = '9d41b162f03383a0caaa75b4cbcbd77cf169ba1084932dd2482d9c039e715310'
           package = 'ru.orbita.taxi.dev'
           project = 'fjqghohhohgvwlmefdmo'
-          apk_name = 'ORBITA-0.6.4-test.apk'
+          apk_name = 'ORBITA-0.6.5-test.apk'
           sdk = Path(os.environ['ORBITA_APK_SDK_BIN'])
 
           def github(path):
@@ -54,7 +54,7 @@ jobs:
           assert build['conclusion'] == 'success' and build['head_sha'] == source
           [artifact] = [
               item for item in github(f'actions/runs/{run}/artifacts')['artifacts']
-              if item['name'] == 'ORBITA-0.6.4-test-apk' and not item['expired']
+              if item['name'] == 'ORBITA-0.6.5-test-apk' and not item['expired']
           ]
           assert 0 < artifact['size_in_bytes'] < 250 * 1024**2
           assert re.fullmatch(r'sha256:[a-f0-9]{64}', artifact['digest'])
@@ -87,7 +87,7 @@ jobs:
               fingerprints = re.findall(r'(?m)^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$', signing)
               assert fingerprints == [certificate], 'Unexpected APK signing certificate'
               manifest = android('aapt', 'dump', 'badging', str(apk))
-              expected = f"package: name='{package}' versionCode='2016' versionName='0.6.4'"
+              expected = f"package: name='{package}' versionCode='2017' versionName='0.6.5'"
               assert any(line.startswith(expected + ' ') for line in manifest.splitlines()), 'Manifest identity mismatch'
               assert any(line.rstrip() == "native-code: 'arm64-v8a'" for line in manifest.splitlines()), 'ABI mismatch'
 
@@ -98,12 +98,17 @@ jobs:
               assert re.fullmatch(r'[A-Za-z0-9_-]{1,120}', expected_project_id)
               matched_id = re.search(r'android:value[^=]*="([A-Za-z0-9_-]{1,120})"', project_meta)
               assert matched_id and matched_id.group(1) == expected_project_id, 'APK Push Project ID differs'
+              [shift_service] = [entry for entry in metadata if 'DriverShiftHeartbeatService' in entry]
+              assert re.search(r'android:foregroundServiceType.*0x40000000', shift_service), 'Shift service type mismatch'
+              assert 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE' in manifest
               [push_service] = [entry for entry in metadata if 'RuStoreOfferMessagingService' in entry]
               assert re.search(r'android:enabled.*0xffffffff', push_service), 'RuStore service not enabled'
 
               required = {
                   "Lru/rustore/sdk/pushclient/RuStorePushClient;",
                   "Lru/orbita/taxi/dev/RuStoreOfferMessagingService;",
+                  "Lru/orbita/taxi/dev/PassengerTripNotifications;",
+                  "Lru/orbita/taxi/dev/DriverShiftHeartbeatService;",
               }
               with zipfile.ZipFile(apk) as apk_zip:
                   kernel = apk_zip.read('assets/flutter_assets/kernel_blob.bin')
@@ -124,7 +129,7 @@ jobs:
           print(f'ZIP_SHA256={zip_digest}')
           print(f'APK_SHA256={apk_digest}')
           print(f'CERTIFICATE_SHA256={certificate}')
-          print(f'ANDROID={package} versionName=0.6.4 versionCode=2016 ABI=arm64-v8a')
+          print(f'ANDROID={package} versionName=0.6.5 versionCode=2017 ABI=arm64-v8a')
           print(f'SUPABASE_TEST_REF={project}')
           print('RUSTORE_SDK_DEX=present; RUSTORE_SERVICE=enabled; RUSTORE_PROJECT_ID=matches')
           PY
