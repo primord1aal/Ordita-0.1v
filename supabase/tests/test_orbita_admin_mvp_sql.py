@@ -69,6 +69,55 @@ class AdminMvpTests(unittest.TestCase):
         self.apply_file(phone.PROPOSALS / 'orbita_shift_recovery_rollback.sql')
         self.apply_file(phone.PROPOSALS / 'orbita_shift_recovery.sql')
 
+    def test_push_is_event_driven_and_distinguishes_passenger_from_driver(self):
+        for candidate in ('orbita_shift_recovery.sql', 'orbita_push_automatic.sql', 'orbita_passenger_push.sql'):
+            self.apply_file(phone.PROPOSALS / candidate)
+        # Private fixture replaces only pg_net and Vault. It cannot reach a provider.
+        self.admin("""
+          create schema net;
+          create table net.calls (url text, headers jsonb);
+          create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds integer)
+          returns bigint language sql as $$ insert into net.calls values(url,headers) returning 1::bigint $$;
+          create schema vault;
+          create table vault.decrypted_secrets (name text primary key, decrypted_secret text);
+          insert into vault.decrypted_secrets values
+            ('orbita_push_worker_key',repeat('x',32)),('orbita_push_worker_bearer','xyz.abc.xyz');
+        """)
+        self.assertEqual(self.admin('select public.orbita_driver_push_automatic_enabled();'), 'f')
+        self.call('select public.orbita_driver_push_automatic_enabled();', actor=base.B, error='permission denied')
+        driver_token = 'synthetic-only-driver-token'
+        passenger_token = 'synthetic-only-passenger-token'
+        self.call(f"select public.orbita_driver_push_device('{driver_token}');", actor=base.D)
+        self.call(f"select public.orbita_passenger_push_device('{passenger_token}');", actor=base.B)
+        self.online()
+        self.rpc('create', {'request_id': str(uuid.uuid4()), 'pickup': base.PICKUP,
+                            'destination': base.DESTINATION}, uid=base.B)
+        self.assertEqual(self.admin('select count(*) from net.calls;'), '0')
+        offer = self.offer(base.D)
+        driver_event = json.loads(self.admin('select row_to_json(q) from public.orbita_driver_push_claim_v2(8) q;'))
+        self.assertEqual(driver_event['kind'], 'driver_offer')
+        self.assertEqual(driver_event['event_id'], offer)
+        self.admin("update orbita_push_private.automatic_delivery set enabled=true;")
+        self.assertEqual(self.admin('select orbita_push_private.wake_automatic_delivery();'), 'f')
+        accepted = self.respond(offer, driver=base.D)['order']
+        self.assertEqual(self.admin("select count(*) from net.calls where headers->>'x-orbita-automatic'='1';"), '1')
+        self.assertEqual(self.admin('select orbita_push_private.wake_automatic_delivery();'), 'f')
+        claim = 'select row_to_json(q) from public.orbita_driver_push_claim_v2(8) q;'
+        passenger_event = json.loads(self.admin(claim))
+        self.assertEqual(passenger_event['recipient_id'], base.B)
+        self.assertEqual(passenger_event['kind'], 'passenger_trip')
+        self.assertEqual(passenger_event['state'], 'accepted')
+        self.assertEqual(self.admin(claim), '')
+        self.rpc('advance', {'order_id': accepted['id'], 'status': 'to_pickup'}, uid=base.D)
+        self.rpc('advance', {'order_id': accepted['id'], 'status': 'arrived'}, uid=base.D)
+        arrived = json.loads(self.admin(claim))
+        self.assertEqual(arrived['state'], 'arrived')
+        self.assertEqual(self.admin("select public.orbita_driver_push_finish_v2(" +
+                                    f"'{arrived['event_id']}','{arrived['lease_id']}'," +
+                                    "'discarded','passenger_trip','" + passenger_token + "');"), 't')
+        self.assertEqual(self.admin('select count(*) from orbita_push_private.passenger_devices;'), '0')
+        self.assertEqual(self.admin('select count(*) from orbita_push_private.devices;'), '1')
+
     def call(self, sql, actor=base.A, role='authenticated', error=None):
         result, rows = self.client_raw(sql, uid=actor, role=role)
         if error:

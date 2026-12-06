@@ -21,32 +21,85 @@ import java.util.TimeZone
 internal const val OPEN_DRIVER_OFFER = "ru.orbita.taxi.dev.OPEN_DRIVER_OFFER"
 internal const val OFFER_ID = "offer_id"
 internal const val OFFER_EXPIRES_AT = "expires_at"
+private val notificationId = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+private val utcNotificationTime = Regex("""(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)""")
+
+private fun notificationExpiry(value: String): Long? {
+    val time = utcNotificationTime.matchEntire(value) ?: return null
+    val fraction = time.groupValues[2].padEnd(3, '0').take(3)
+    val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    return try {
+        formatter.parse("${time.groupValues[1]}.${fraction}Z")?.time
+    } catch (_: java.text.ParseException) {
+        null
+    }
+}
 
 internal data class DriverOfferNotice(val offerId: String, val expiresAt: String, val expiresAtMillis: Long) {
     fun payload(): Map<String, String> = mapOf("kind" to "driver_offer", OFFER_ID to offerId, OFFER_EXPIRES_AT to expiresAt)
 
     companion object {
-        private val id = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-        private val utcTime = Regex("""(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)""")
-
         fun parse(data: Map<String, String>, now: Long): DriverOfferNotice? {
             if (data.size != 3 || data["kind"] != "driver_offer") return null
-            val offerId = data[OFFER_ID]?.takeIf(id::matches) ?: return null
+            val offerId = data[OFFER_ID]?.takeIf(notificationId::matches) ?: return null
             val expiresAt = data[OFFER_EXPIRES_AT] ?: return null
-            val time = utcTime.matchEntire(expiresAt) ?: return null
-            val fraction = time.groupValues[2].padEnd(3, '0').take(3)
-            val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).apply {
-                isLenient = false
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
-            val expiry = try {
-                formatter.parse("${time.groupValues[1]}.${fraction}Z")?.time ?: return null
-            } catch (_: java.text.ParseException) {
-                return null
-            }
+            val expiry = notificationExpiry(expiresAt) ?: return null
             // 25 секунд на предложение и небольшой запас на расхождение часов.
             if (expiry - now !in 1L..30_000L) return null
             return DriverOfferNotice(offerId, expiresAt, expiry)
+        }
+    }
+}
+
+internal object PassengerTripNotifications {
+    private const val CHANNEL = "orbita_passenger_status"
+    private const val PREFS = "passenger_trip_notifications"
+    private const val ID = 28405
+    private val titles = mapOf(
+        "accepted" to "Водитель назначен", "arrived" to "Водитель прибыл",
+        "cancelled" to "Заказ отменён", "search_timeout" to "Свободная машина не найдена",
+    )
+
+    @Synchronized
+    fun setEnabled(context: Context, enabled: Boolean): Boolean {
+        if (!enabled) context.getSystemService(NotificationManager::class.java)?.cancel(ID)
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit()
+    }
+
+    @Synchronized
+    @SuppressLint("MissingPermission")
+    fun show(context: Context, data: Map<String, String>) {
+        if (data.size != 4 || data["kind"] != "passenger_trip") return
+        val event = data["event_id"]?.takeIf(notificationId::matches) ?: return
+        val title = titles[data["status"]] ?: return
+        val expires = data[OFFER_EXPIRES_AT]?.let(::notificationExpiry) ?: return
+        val now = System.currentTimeMillis()
+        if (expires - now !in 1L..125_000L || !DriverOfferNotifications.notificationsAllowed(context)) return
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!preferences.getBoolean("enabled", false)) return
+        val seen = preferences.getStringSet("seen", emptySet()).orEmpty()
+            .filter { (it.substringAfter(':').toLongOrNull() ?: 0L) > now }
+        if (seen.any { it.substringBefore(':') == event }) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Статусы поездки", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val open = PendingIntent.getActivity(
+            context, ID, Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = DeviceSupport.basicNotification(context, CHANNEL, title, "Откройте Орбиту, чтобы проверить статус.")
+            .setContentIntent(open).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 26) notification.setTimeoutAfter(expires - now)
+        if (!preferences.edit().putStringSet("seen", seen.take(63).toSet() + "$event:$expires").commit()) return
+        try {
+            manager.notify(ID, notification.build())
+        } catch (_: SecurityException) {
+            // Permission may change after the check above.
         }
     }
 }

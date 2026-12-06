@@ -7,6 +7,7 @@ import '../platform/device_gateway.dart';
 
 abstract interface class DriverPushApi {
   Future<bool> bindDriverPushDevice(String? token);
+  Future<bool> bindPassengerPushDevice(String? token);
   Future<DateTime?> startDriverHeartbeat({bool renew = false});
 }
 
@@ -34,22 +35,30 @@ class DriverPushRegistration {
       _askedPermission = false,
       _disposed = false;
   bool _heartbeatReady = false;
+  bool _asPassenger = false;
   Timer? _renewal;
   int _revision = 0;
   Future<void> _work = Future.value();
 
-  void authorize(AuthSession? session) {
+  void authorize(AuthSession? session, {bool passenger = false}) {
     if (_disposed) return;
     final allowed = session == null || session.expired
         ? null
         : (session.userId, session.expiresAt);
-    if (_known && allowed == _authorization && allowed == _registered) return;
-    final changedUser = _authorization?.$1 != allowed?.$1;
+    final changedUser =
+        _authorization?.$1 != allowed?.$1 || _asPassenger != passenger;
+    if (_known &&
+        !changedUser &&
+        allowed == _authorization &&
+        allowed == _registered)
+      return;
     if (changedUser) {
       _online = false;
       _askedPermission = false;
+      _registered = null;
     }
     _known = true;
+    _asPassenger = passenger;
     _authorization = allowed;
     if (allowed == null) _registered = null;
     if (allowed == null || changedUser) unawaited(_disable());
@@ -58,6 +67,7 @@ class DriverPushRegistration {
 
   void setConfirmedOnline(bool online) {
     if (_disposed ||
+        _asPassenger ||
         _authorization == null ||
         (_online == online && (!online || _heartbeatReady))) {
       return;
@@ -83,14 +93,20 @@ class DriverPushRegistration {
       if (_registered != _authorization) {
         final token = await _channel.invokeMethod<String>('getToken');
         if (!_current(revision)) return;
-        if (token == null || !await api.bindDriverPushDevice(token)) {
-          if (_current(revision)) await _notifications(false);
+        final bound =
+            token != null &&
+            await (_asPassenger
+                ? api.bindPassengerPushDevice(token)
+                : api.bindDriverPushDevice(token));
+        if (!bound) {
+          if (_current(revision))
+            await _notifications(false, passenger: _asPassenger);
           return;
         }
         if (!_current(revision)) return;
         _registered = _authorization;
       }
-      if (!_online) return;
+      if (!_online && !_asPassenger) return;
       if (!_askedPermission) {
         _askedPermission = true;
         final state = await device.read();
@@ -100,9 +116,10 @@ class DriverPushRegistration {
         }
       }
       if (!_current(revision)) return;
-      await _notifications(true);
+      await _notifications(true, passenger: _asPassenger);
     } catch (_) {
-      if (_current(revision)) await _notifications(false);
+      if (_current(revision))
+        await _notifications(false, passenger: _asPassenger);
     }
   }
 
@@ -130,9 +147,12 @@ class DriverPushRegistration {
     );
   }
 
-  Future<void> _notifications(bool enabled) async {
+  Future<void> _notifications(bool enabled, {bool passenger = false}) async {
     try {
-      await _channel.invokeMethod<void>('setEnabled', enabled);
+      await _channel.invokeMethod<void>(
+        passenger ? 'setPassengerEnabled' : 'setEnabled',
+        enabled,
+      );
     } catch (_) {
       // An optional Android bridge must not interfere with auth or dispatch.
     }
@@ -141,12 +161,16 @@ class DriverPushRegistration {
   Future<void> _disable() async {
     _renewal?.cancel();
     _heartbeatReady = false;
+    final gates = Future.wait([
+      _notifications(false),
+      _notifications(false, passenger: true),
+    ]);
     try {
       await _channel.invokeMethod<void>('stopHeartbeat');
     } catch (_) {
       // Server freshness limits also apply when the bridge is unavailable.
     }
-    await _notifications(false);
+    await gates;
   }
 
   void dispose() {

@@ -288,6 +288,7 @@ class SupabaseAuthRepository
   }
 
   bool _hasBoundPushDevice = false;
+  bool _hasBoundPassengerDevice = false;
 
   @override
   Future<bool> bindDriverPushDevice(String? token) async {
@@ -299,6 +300,19 @@ class SupabaseAuthRepository
     );
     _current(generation);
     if (result == true) _hasBoundPushDevice = token != null;
+    return result == true;
+  }
+
+  @override
+  Future<bool> bindPassengerPushDevice(String? token) async {
+    final generation = _generation;
+    if (_sdk.auth.currentSession == null) return false;
+    final result = await _sdk.rpc(
+      'orbita_passenger_push_device',
+      params: {'p_token': token},
+    );
+    _current(generation);
+    if (result == true) _hasBoundPassengerDevice = token != null;
     return result == true;
   }
 
@@ -336,6 +350,14 @@ class SupabaseAuthRepository
 
   @override
   Future<void> signOut() async {
+    if (_hasBoundPassengerDevice) {
+      _hasBoundPassengerDevice = false;
+      try {
+        await bindPassengerPushDevice(null).timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // Server session revocation also invalidates the device binding.
+      }
+    }
     if (_hasBoundPushDevice) {
       _hasBoundPushDevice = false;
       try {

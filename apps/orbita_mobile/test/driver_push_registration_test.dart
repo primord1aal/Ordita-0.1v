@@ -10,12 +10,19 @@ import 'fake_device.dart';
 
 class _DriverPushApi implements DriverPushApi {
   final bound = <String?>[];
+  final passengers = <String?>[];
   bool heartbeatStarts = true;
   int starts = 0;
 
   @override
   Future<bool> bindDriverPushDevice(String? token) async {
     bound.add(token);
+    return true;
+  }
+
+  @override
+  Future<bool> bindPassengerPushDevice(String? token) async {
+    passengers.add(token);
     return true;
   }
 

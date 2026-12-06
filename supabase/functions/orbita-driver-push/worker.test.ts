@@ -29,6 +29,20 @@ test("wrong project, missing secrets and wrong invocation key stay offline", asy
   assert.equal((await createPushWorker(config, http)(request("invalid-key"))).status, 403);
 });
 
+test("an automatic invocation with a valid key stops before claiming when disabled", async () => {
+  const calls: string[] = [];
+  const http: typeof fetch = async input => {
+    calls.push(String(input));
+    return Response.json(false);
+  };
+  const automatic = new Request("https://worker.invalid", {
+    method: "POST",
+    headers: { "x-orbita-worker-key": config.workerKey, "x-orbita-automatic": "1" },
+  });
+  assert.equal((await createPushWorker(config, http)(automatic)).status, 403);
+  assert.deepEqual(calls, [config.projectUrl + "/rest/v1/rpc/orbita_driver_push_automatic_enabled"]);
+});
+
 test("authorized worker sends a fixed data-only RuStore message with short TTL", async () => {
   const calls: [string, RequestInit][] = [];
   const http: typeof fetch = async (url, init) => {
@@ -77,4 +91,27 @@ test("expired lease skips transport, temporary errors retry, and failed acknowle
     assert.equal((await response.json()).unconfirmed, item === event ? 1 : 0);
   }
   assert.deepEqual(calls, ["send"]);
+});
+
+test("versioned passenger push has no order details and retires only an explicitly unregistered token", async () => {
+  const passenger = { ...event, kind: "passenger_trip", state: "arrived" };
+  let selected: unknown;
+  const http: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("_claim_v2")) return Response.json([passenger]);
+    if (String(url).endsWith(":send")) {
+      assert.deepEqual(JSON.parse(String(init?.body)).message.data, {
+        kind: "passenger_trip", event_id: passenger.event_id, status: "arrived",
+        expires_at: "2026-11-27T08:00:12.345Z",
+      });
+      return Response.json({ error: { status: "UNREGISTERED" } }, { status: 404 });
+    }
+    assert.ok(String(url).endsWith("_finish_v2"));
+    selected = JSON.parse(String(init?.body));
+    return Response.json(true);
+  };
+  const result = await createPushWorker({ ...config, versionedDelivery: true }, http, () => now)(request());
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { provider_accepted: 0, retry: 0, discarded: 1, unconfirmed: 0 });
+  assert.deepEqual(selected, { p_event_id: passenger.event_id, p_lease_id: passenger.lease_id,
+    p_result: "discarded", p_kind: "passenger_trip", p_invalid_token: passenger.token });
 });

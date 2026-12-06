@@ -53,6 +53,12 @@ class MainActivity : FlutterActivity() {
                         else result.error("push_configuration", "Не удалось сохранить настройку уведомлений", null)
                     }
                 }
+                "setPassengerEnabled" -> {
+                    val enabled = call.arguments as? Boolean
+                    if (enabled == null || !PassengerTripNotifications.setEnabled(applicationContext, enabled && RuStoreDriverPush.configured)) {
+                        result.error("push_configuration", "Не удалось сохранить настройку уведомлений", null)
+                    } else result.success(null)
+                }
                 "showForegroundOffer" -> {
                     val payload = call.arguments as? Map<*, *>
                     if (activityVisible && payload != null && payload.size == 3) {

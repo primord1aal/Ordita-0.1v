@@ -44,7 +44,11 @@ class RuStoreOfferMessagingService : RuStoreMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        if (message.notification == null) DriverOfferNotifications.show(applicationContext, message.data)
+        if (message.notification != null) return
+        when (message.data["kind"]) {
+            "driver_offer" -> DriverOfferNotifications.show(applicationContext, message.data)
+            "passenger_trip" -> PassengerTripNotifications.show(applicationContext, message.data)
+        }
     }
 }
 
