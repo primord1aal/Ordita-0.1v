@@ -8,6 +8,8 @@ import 'package:orbita_mobile/src/maps/address_models.dart';
 import 'package:orbita_mobile/src/maps/geoapify_service.dart';
 import 'package:orbita_mobile/src/maps/map_settings.dart';
 import 'package:orbita_mobile/src/maps/route_preview.dart';
+import 'package:orbita_mobile/src/maps/trip_roads.dart';
+import 'package:orbita_mobile/src/orders/dispatch_controller.dart';
 
 const _key = 'fake_route_key_123456';
 const _from = GeoPoint(55.0, 82.43), _to = GeoPoint(55.02, 82.45);
@@ -74,6 +76,71 @@ RoutePreview _route(double latitude) => RoutePreview(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'driver requests pickup and destination legs and rejects late geometry',
+    (tester) async {
+      final service = _FakeRoutes();
+      final settings = MapSettings(initialKey: _key);
+      final roads = TripRoads(settings, factory: (_) => service);
+      addTearDown(roads.dispose);
+      addTearDown(settings.dispose);
+      final data = <String, dynamic>{
+        'id': 'synthetic-order',
+        'request_id': 'synthetic-request',
+        'version': 2,
+        'expires_at': '2050-01-01T10:00:00Z',
+        'pickup': {'address': 'Подача', 'latitude': 55.01, 'longitude': 82.44},
+        'destination': {
+          'address': 'Назначение',
+          'latitude': 55.02,
+          'longitude': 82.45,
+        },
+      };
+      roads.update(
+        Trip({...data, 'status': 'accepted'}),
+        _from,
+        enabled: true,
+        stale: false,
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(service.calls.single.$2.latitude, 55.01);
+      expect(roads.toPickup, isTrue);
+      roads.update(
+        Trip({...data, 'status': 'riding'}),
+        _from,
+        enabled: true,
+        stale: false,
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(service.calls.last.$2.latitude, 55.02);
+      service.pending.first.complete(_route(55));
+      await tester.pump();
+      expect(roads.preview.route, isNull);
+      final current = _route(55.01);
+      service.pending.last.complete(current);
+      await tester.pump();
+      expect(roads.preview.route, current);
+      roads.update(
+        Trip({...data, 'status': 'riding'}),
+        _from,
+        enabled: false,
+        stale: false,
+      );
+      expect(roads.preview.route, isNull);
+      roads.update(
+        Trip({...data, 'status': 'riding'}),
+        _from,
+        enabled: true,
+        stale: false,
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(service.calls, hasLength(3));
+      service.pending.last.complete(current);
+      await tester.pump();
+      expect(roads.preview.route, current);
+    },
+  );
 
   test('Geoapify drive uses exact two points and real road geometry', () async {
     final service = GeoapifyRouteService(

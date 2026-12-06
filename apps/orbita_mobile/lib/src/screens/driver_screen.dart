@@ -61,10 +61,13 @@ class _DriverScreenState extends State<DriverScreen> {
         missingLocationMessage:
             'Не удалось определить местоположение. Попробуйте ещё раз.',
         isAllowed: () => mounted && widget.enabled && widget.foreground,
-        onLocation: (point) => setState(() {
-          _position = point;
-          _gpsMessage = null;
-        }),
+        onLocation: (point) {
+          setState(() {
+            _position = point;
+            _gpsMessage = null;
+          });
+          _updateRoads();
+        },
         onError: (message) {
           if (_location?.automaticRequest == true) {
             if (mounted) setState(() => _gpsMessage = message);
@@ -102,11 +105,18 @@ class _DriverScreenState extends State<DriverScreen> {
   }
 
   void _updateRoads() {
+    final tracked = _tracking?.stale == false ? _tracking?.point : null;
+    final fixTime = _location?.capturedAt;
+    final accurate = (_location?.accuracyMeters ?? double.infinity) <= 100;
+    final fresh =
+        fixTime != null &&
+        DateTime.now().toUtc().difference(fixTime) <=
+            const Duration(seconds: 25);
     _roads.update(
       widget.dispatch?.state?.trip,
-      _tracking?.point,
+      tracked ?? (accurate && fresh ? _position : null),
       enabled: widget.enabled && widget.foreground,
-      stale: _tracking?.stale ?? false,
+      stale: false,
     );
   }
 
@@ -120,7 +130,10 @@ class _DriverScreenState extends State<DriverScreen> {
   }
 
   void _autoLocate() {
-    if (mounted && widget.enabled && widget.foreground) {
+    if (mounted &&
+        widget.enabled &&
+        widget.foreground &&
+        _tracking?.point == null) {
       unawaited(_location?.locateAutomatically());
     }
   }
