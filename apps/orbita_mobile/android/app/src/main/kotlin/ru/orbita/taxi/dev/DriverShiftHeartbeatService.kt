@@ -40,18 +40,19 @@ class DriverShiftHeartbeatService : Service() {
     companion object {
         private const val CHANNEL = "orbita_driver_shift"
         private const val NOTIFICATION_ID = 28404
-        private const val INTERVAL_MS = 4_000L
-        private const val RECEIPT_LIMIT_MS = 12_000L
+        private const val INTERVAL_MS = 12_000L
+        private const val RECEIPT_LIMIT_MS = 54_000L
 
         @Volatile private var credentials: DriverHeartbeatCredentials? = null
+        @Volatile private var running = false
         @Volatile internal var activityVisible: Boolean = false
 
         internal fun start(context: Context, values: Map<*, *>): Boolean {
-            if (!activityVisible || !RuStoreDriverPush.configured || !DriverOfferNotifications.isEnabled(context) ||
-                !DriverOfferNotifications.notificationsAllowed(context)
-            ) return false
             val next = DriverHeartbeatCredentials.parse(values) ?: return false
+            if (!activityVisible && (!running || credentials == null)) return false
             credentials = next
+            // Renewal replaces the in-memory JWT. Android must not start a new FGS from the background.
+            if (!activityVisible) return true
             val intent = Intent(context, DriverShiftHeartbeatService::class.java)
             return try {
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
@@ -73,7 +74,6 @@ class DriverShiftHeartbeatService : Service() {
     private val network = Executors.newSingleThreadScheduledExecutor()
     private var scheduled = false
     private var lastReceipt = SystemClock.elapsedRealtime()
-    private var installedCredentials: DriverHeartbeatCredentials? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -90,22 +90,23 @@ class DriverShiftHeartbeatService : Service() {
         )
         val notification = DeviceSupport.basicNotification(this, CHANNEL, "Орбита · рабочая смена", "Поддерживаем связь с сервером в фоне.")
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .build()
         try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(NOTIFICATION_ID, notification)
         } catch (_: RuntimeException) {
             if (credentials === session) credentials = null
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (session == null || !DriverOfferNotifications.notificationsAllowed(this)) {
+        if (session == null) {
             if (credentials === session) credentials = null
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        installedCredentials = session
+        running = true
         if (!scheduled) {
             scheduled = true
             network.scheduleWithFixedDelay(::refresh, 0L, INTERVAL_MS, TimeUnit.MILLISECONDS)
@@ -120,7 +121,7 @@ class DriverShiftHeartbeatService : Service() {
             lastReceipt = SystemClock.elapsedRealtime()
             return
         }
-        val receipt = if (DriverOfferNotifications.notificationsAllowed(this)) heartbeat(session) else Receipt.STOP
+        val receipt = heartbeat(session)
         if (credentials !== session) return
         when (receipt) {
             Receipt.LIVE -> lastReceipt = SystemClock.elapsedRealtime()
@@ -176,7 +177,7 @@ class DriverShiftHeartbeatService : Service() {
                     }
                     Receipt.STOP
                 }
-                429, in 500..599 -> Receipt.RETRY
+                401, 429, in 500..599 -> Receipt.RETRY
                 else -> Receipt.STOP
             }
         } catch (_: java.io.IOException) {
@@ -187,17 +188,18 @@ class DriverShiftHeartbeatService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        if (credentials === installedCredentials) credentials = null
+        credentials = null
         stopSelf(startId)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (credentials === installedCredentials) credentials = null
+        credentials = null
         stopSelf()
     }
 
     override fun onDestroy() {
-        if (credentials === installedCredentials) credentials = null
+        running = false
+        credentials = null
         network.shutdownNow()
         main.removeCallbacksAndMessages(null)
         stopForeground(STOP_FOREGROUND_REMOVE)

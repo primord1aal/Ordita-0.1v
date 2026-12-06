@@ -40,6 +40,35 @@ class AdminMvpTests(unittest.TestCase):
     def apply_file(self, path):
         self.admin('begin;\n' + path.read_text() + '\ncommit;')
 
+    def test_shift_recovers_before_expiry_without_moving_queue(self):
+        self.apply_file(phone.PROPOSALS / 'orbita_shift_recovery.sql')
+        driver = base.D
+        self.online(driver)
+        line = 'orbita_mobile_private.dispatch_drivers'
+        original_position = self.admin(f"select queue_position from {line} where driver_id='{driver}';")
+        self.admin(f"update {line} set heartbeat_at=clock_timestamp()-interval '45 seconds' where driver_id='{driver}';")
+        order = self.call(self.guest_sql(uuid.uuid4()))
+        self.assertEqual(self.admin('select count(*) from orbita_mobile_private.dispatch_offers;'), '0')
+        self.assertEqual(self.admin(f"select online from {line} where driver_id='{driver}';"), 't')
+        recovered, _ = self.client_raw('select public.orbita_driver_heartbeat();', uid=driver)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertEqual(recovered.stdout.splitlines()[-1], 't')
+        self.assertEqual(self.admin(f"select queue_position from {line} where driver_id='{driver}';"), original_position)
+        offer = self.offer(driver)
+        self.assertEqual(self.respond(offer, driver=driver)['order']['id'], order['order_id'])
+
+        self.admin(f"update {line} set heartbeat_at=clock_timestamp()-interval '61 seconds' where driver_id='{driver}';")
+        expired, _ = self.client_raw('select public.orbita_driver_heartbeat();', uid=driver)
+        self.assertEqual(expired.returncode, 0, expired.stderr)
+        self.assertEqual(expired.stdout.splitlines()[-1], 'f')
+        state = self.rpc('driver_poll', uid=driver)
+        self.assertFalse(state['online'])
+        self.assertEqual(state['order']['id'], order['order_id'])
+        self.assertEqual(state['order']['status'], 'accepted')
+
+        self.apply_file(phone.PROPOSALS / 'orbita_shift_recovery_rollback.sql')
+        self.apply_file(phone.PROPOSALS / 'orbita_shift_recovery.sql')
+
     def call(self, sql, actor=base.A, role='authenticated', error=None):
         result, rows = self.client_raw(sql, uid=actor, role=role)
         if error:

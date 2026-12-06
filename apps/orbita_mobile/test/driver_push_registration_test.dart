@@ -20,9 +20,11 @@ class _DriverPushApi implements DriverPushApi {
   }
 
   @override
-  Future<bool> startDriverHeartbeat() async {
+  Future<DateTime?> startDriverHeartbeat({bool renew = false}) async {
     starts++;
-    return heartbeatStarts;
+    return heartbeatStarts
+        ? DateTime.now().add(const Duration(minutes: 10))
+        : null;
   }
 }
 
@@ -76,7 +78,7 @@ void main() {
       final gates = <bool>[];
       bridge((call) async {
         if (call.method == 'getToken') return token;
-        gates.add(call.arguments as bool);
+        if (call.method == 'setEnabled') gates.add(call.arguments as bool);
         return null;
       });
       final api = _DriverPushApi()..heartbeatStarts = false;
@@ -122,7 +124,7 @@ void main() {
       final gates = <bool>[];
       bridge((call) async {
         if (call.method == 'getToken') return reply.future;
-        gates.add(call.arguments as bool);
+        if (call.method == 'setEnabled') gates.add(call.arguments as bool);
         return null;
       });
       final api = _DriverPushApi();
@@ -145,17 +147,24 @@ void main() {
     },
   );
 
-  test('a build without a provider keeps the line and notification permission separate', () async {
-    bridge((_) async => null);
-    final api = _DriverPushApi();
-    final device = FakeDevice();
-    final registration = DriverPushRegistration(api, device, channel: channel);
-    addTearDown(registration.dispose);
-    registration.authorize(session);
-    registration.setConfirmedOnline(true);
-    await settle();
-    expect(api.bound, isEmpty);
-    expect(api.starts, 0);
-    expect(device.calls, isEmpty);
-  });
+  test(
+    'a build without a provider keeps the line and notification permission separate',
+    () async {
+      bridge((_) async => null);
+      final api = _DriverPushApi();
+      final device = FakeDevice();
+      final registration = DriverPushRegistration(
+        api,
+        device,
+        channel: channel,
+      );
+      addTearDown(registration.dispose);
+      registration.authorize(session);
+      registration.setConfirmedOnline(true);
+      await settle();
+      expect(api.bound, isEmpty);
+      expect(api.starts, 1);
+      expect(device.calls, isEmpty);
+    },
+  );
 }

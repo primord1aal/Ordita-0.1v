@@ -7,7 +7,7 @@ import '../platform/device_gateway.dart';
 
 abstract interface class DriverPushApi {
   Future<bool> bindDriverPushDevice(String? token);
-  Future<bool> startDriverHeartbeat();
+  Future<DateTime?> startDriverHeartbeat({bool renew = false});
 }
 
 /// Registers the device only for the driver's current verified session.
@@ -34,6 +34,7 @@ class DriverPushRegistration {
       _askedPermission = false,
       _disposed = false;
   bool _heartbeatReady = false;
+  Timer? _renewal;
   int _revision = 0;
   Future<void> _work = Future.value();
 
@@ -76,12 +77,14 @@ class DriverPushRegistration {
 
   Future<void> _synchronize(int revision) async {
     if (!_current(revision)) return;
+    if (_online && !_heartbeatReady) await _heartbeat(revision);
+    if (!_current(revision)) return;
     try {
       if (_registered != _authorization) {
         final token = await _channel.invokeMethod<String>('getToken');
         if (!_current(revision)) return;
         if (token == null || !await api.bindDriverPushDevice(token)) {
-          if (_current(revision)) await _disable();
+          if (_current(revision)) await _notifications(false);
           return;
         }
         if (!_current(revision)) return;
@@ -97,22 +100,53 @@ class DriverPushRegistration {
         }
       }
       if (!_current(revision)) return;
-      await _channel.invokeMethod<void>('setEnabled', true);
-      if (!_current(revision)) return;
-      final running = await api.startDriverHeartbeat();
-      if (_current(revision)) _heartbeatReady = running;
+      await _notifications(true);
     } catch (_) {
-      if (_current(revision)) await _disable();
+      if (_current(revision)) await _notifications(false);
+    }
+  }
+
+  Future<void> _heartbeat(int revision, {bool renew = false}) async {
+    DateTime? expiry;
+    try {
+      expiry = await api.startDriverHeartbeat(renew: renew);
+    } catch (_) {
+      // The server expires availability if renewal cannot reach Auth.
+    }
+    if (!_current(revision) || !_online) return;
+    _heartbeatReady = expiry != null;
+    final remaining = expiry?.difference(DateTime.now());
+    final delay = remaining == null
+        ? const Duration(seconds: 5)
+        : remaining - const Duration(seconds: 45);
+    _renewal?.cancel();
+    _renewal = Timer(
+      delay < const Duration(seconds: 5) ? const Duration(seconds: 5) : delay,
+      () {
+        if (!_disposed && _authorization != null && _online) {
+          unawaited(_heartbeat(_revision, renew: true));
+        }
+      },
+    );
+  }
+
+  Future<void> _notifications(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>('setEnabled', enabled);
+    } catch (_) {
+      // An optional Android bridge must not interfere with auth or dispatch.
     }
   }
 
   Future<void> _disable() async {
+    _renewal?.cancel();
     _heartbeatReady = false;
     try {
-      await _channel.invokeMethod<void>('setEnabled', false);
+      await _channel.invokeMethod<void>('stopHeartbeat');
     } catch (_) {
-      // An optional Android bridge must not interfere with auth or dispatch.
+      // Server freshness limits also apply when the bridge is unavailable.
     }
+    await _notifications(false);
   }
 
   void dispose() {

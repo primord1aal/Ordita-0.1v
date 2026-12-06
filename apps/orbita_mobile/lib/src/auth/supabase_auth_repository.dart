@@ -39,6 +39,7 @@ class SupabaseAuthRepository
   sdk.SupabaseClient? _client;
   BoundedAuthHttpClient? _http;
   StreamSubscription<sdk.AuthState>? _events;
+  (int, Future<AuthSession>)? _refreshing;
   int _generation = 0;
   bool _disposed = false;
   @override
@@ -151,7 +152,18 @@ class SupabaseAuthRepository
         return _persist(response.session, generation);
       });
   @override
-  Future<AuthSession> refresh() => _operation((generation) async {
+  Future<AuthSession> refresh() {
+    final pending = _refreshing;
+    if (pending != null && pending.$1 == _generation) return pending.$2;
+    final generation = _generation;
+    final request = _refresh().whenComplete(() {
+      if (_refreshing?.$1 == generation) _refreshing = null;
+    });
+    _refreshing = (generation, request);
+    return request;
+  }
+
+  Future<AuthSession> _refresh() => _operation((generation) async {
     if (_sdk.auth.currentSession == null) {
       final saved = await storage.accessToken();
       _current(generation);
@@ -291,18 +303,29 @@ class SupabaseAuthRepository
   }
 
   @override
-  Future<bool> startDriverHeartbeat() async {
+  Future<DateTime?> startDriverHeartbeat({bool renew = false}) async {
+    final generation = _generation;
+    final current = _sdk.auth.currentSession;
+    if (current == null) return null;
+    final expiry = _view(current).expiresAt;
+    if (renew &&
+        expiry.difference(DateTime.now()) <= const Duration(seconds: 60)) {
+      await refresh();
+    }
+    _current(generation);
     final session = _sdk.auth.currentSession;
-    if (session == null || session.isExpired) return false;
-    return await DriverPushRegistration.platformChannel.invokeMethod<bool>(
-          'startHeartbeat',
-          {
-            'projectUrl': configuration.url,
-            'publishableKey': configuration.publishableKey,
-            'accessToken': session.accessToken,
-          },
-        ) ??
-        false;
+    if (session == null ||
+        session.isExpired ||
+        session.user.id != current.user.id)
+      return null;
+    final started = await DriverPushRegistration.platformChannel
+        .invokeMethod<bool>('startHeartbeat', {
+          'projectUrl': configuration.url,
+          'publishableKey': configuration.publishableKey,
+          'accessToken': session.accessToken,
+        });
+    _current(generation);
+    return started == true ? _view(session).expiresAt : null;
   }
 
   @override

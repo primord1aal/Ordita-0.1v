@@ -48,7 +48,6 @@ class MainActivity : FlutterActivity() {
                         result.error("invalid_input", "Некорректный параметр уведомлений", null)
                     } else {
                         val active = enabled && RuStoreDriverPush.configured
-                        if (!active) DriverShiftHeartbeatService.stop(applicationContext)
                         val saved = DriverOfferNotifications.setEnabled(applicationContext, active)
                         if (saved) result.success(null)
                         else result.error("push_configuration", "Не удалось сохранить настройку уведомлений", null)
