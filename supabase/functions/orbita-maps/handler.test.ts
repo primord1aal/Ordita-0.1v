@@ -19,7 +19,7 @@ function allowQuota(reply: Response) {
   globalThis.fetch = async (input) => {
     const path = new URL(String(input)).pathname;
     if (path === '/auth/v1/user') return Response.json({id:'synthetic-user'});
-    if (path === '/rest/v1/rpc/orbita_map_budget') return Response.json(true);
+    if (path === '/rest/v1/rpc/orbita_map_budget_v2') return Response.json(true);
     return reply;
   };
 }
@@ -44,7 +44,7 @@ test('quota rejection never fetches Geoapify',async()=>{
   globalThis.fetch=async(input)=>{
     calls++; const path=String(input);
     if(path.endsWith('/auth/v1/user')) return Response.json({id:'synthetic-user'});
-    assert(path.endsWith('/rest/v1/rpc/orbita_map_budget'));
+    assert(path.endsWith('/rest/v1/rpc/orbita_map_budget_v2'));
     return Response.json(false);
   };
   const reply=await handler(new Request(url,{headers:{Authorization:token()}}));
@@ -61,7 +61,7 @@ test('malformed quota response is unavailable and never reaches Geoapify', async
   globalThis.fetch = async (input) => {
     const path = new URL(String(input)).pathname;
     if (path === '/auth/v1/user') return Response.json({id:'synthetic-user'});
-    assert.equal(path, '/rest/v1/rpc/orbita_map_budget');
+    assert.equal(path, '/rest/v1/rpc/orbita_map_budget_v2');
     return Response.json({allowed: true});
   };
   const reply = await handler(request('/v1/geocode/autocomplete', {text: 'Пушкина 20'}));
@@ -79,7 +79,7 @@ test('authentication failure, outage and timeout stay distinct and a retry can r
       if (authStatus === 504) throw new DOMException('private timeout', 'TimeoutError');
       return authStatus === 200 ? Response.json({id:'synthetic-user'}) : new Response(null, {status:authStatus});
     }
-    if (path === '/rest/v1/rpc/orbita_map_budget') return Response.json(true);
+    if (path === '/rest/v1/rpc/orbita_map_budget_v2') return Response.json(true);
     return Response.json({results: []});
   };
   for (const [upstream, expected] of [[401, 401], [429, 503], [503, 503], [504, 504]]) {
@@ -94,7 +94,7 @@ test('authentication failure, outage and timeout stay distinct and a retry can r
   const reply = await handler(addressed);
   assert.equal(reply.status, 200);
   assert.deepEqual(await reply.json(), {results: []});
-  assert.deepEqual(stages.slice(-3), ['/auth/v1/user', '/rest/v1/rpc/orbita_map_budget', '/v1/geocode/autocomplete']);
+  assert.deepEqual(stages.slice(-3), ['/auth/v1/user', '/rest/v1/rpc/orbita_map_budget_v2', '/v1/geocode/autocomplete']);
 });
 test('provider quota, transport failure and timeout can recover without automatic retries', async () => {
   const addressed = request('/v1/geocode/autocomplete', {text: 'Пушкина 20'});
@@ -110,7 +110,7 @@ test('provider quota, transport failure and timeout can recover without automati
       const path = new URL(String(input)).pathname;
       stages.push(path);
       if (path === '/auth/v1/user') return Response.json({id:'synthetic-user'});
-      if (path === '/rest/v1/rpc/orbita_map_budget') return Response.json(true);
+      if (path === '/rest/v1/rpc/orbita_map_budget_v2') return Response.json(true);
       return failure.reply();
     };
     const reply = await handler(addressed);
@@ -121,7 +121,7 @@ test('provider quota, transport failure and timeout can recover without automati
   }
   assert.deepEqual(stages, [
     '/auth/v1/user',
-    ...failures.flatMap(() => ['/rest/v1/rpc/orbita_map_budget', '/v1/geocode/autocomplete']),
+    ...failures.flatMap(() => ['/rest/v1/rpc/orbita_map_budget_v2', '/v1/geocode/autocomplete']),
   ]);
 });
 test('accepted route is charged once and sends each credential only to its service',async()=>{
@@ -138,10 +138,10 @@ test('accepted route is charged once and sends each credential only to its servi
       assert.equal(headers.get('apikey'), serviceKey);
       return Response.json({id:'synthetic-user'});
     }
-    if (to.pathname === '/rest/v1/rpc/orbita_map_budget') {
+    if (to.pathname === '/rest/v1/rpc/orbita_map_budget_v2') {
       assert.equal(headers.get('authorization'), 'Bearer ' + serviceKey);
       assert.equal(headers.get('apikey'), serviceKey);
-      assert.deepEqual(JSON.parse(String(init?.body)), {p_user:'synthetic-user',p_units:10});
+      assert.deepEqual(JSON.parse(String(init?.body)), {p_user:'synthetic-user',p_units:10,p_kind:'route',p_waypoints:[55,82.43,55.01,82.44]});
       return Response.json(true);
     }
     assert.equal(to.pathname, '/v1/routing');
@@ -190,6 +190,32 @@ test('only the complete PNG signature and header are served as a tile',async()=>
   assert.deepEqual(new Uint8Array(await reply.arrayBuffer()), image);
 });
 
+test('one tile fetch serves concurrent authorized requests after separate quota checks', async () => {
+  const image = Uint8Array.from(
+    atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2Nk+M/wHwAF/gL+P3gDoAAAAABJRU5ErkJggg=='),
+    char => char.charCodeAt(0),
+  );
+  let charged = 0;
+  let forwarded = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/auth/v1/user') return Response.json({id:'synthetic-user'});
+    if (url.pathname.endsWith('_budget_v2')) {
+      assert.equal(JSON.parse(String(init?.body)).p_kind, 'tile');
+      charged++;
+      return Response.json(true);
+    }
+    forwarded++;
+    return new Response(image);
+  };
+  const path = '/v1/tile/dark-matter/1/1/1.png';
+  const replies = await Promise.all([handler(request(path)), handler(request(path))]);
+  for (const reply of replies) assert.equal(reply.status, 200);
+  assert.equal((await handler(request(path))).status, 200);
+  assert.equal(charged, 3);
+  assert.equal(forwarded, 1);
+});
+
 test('the routing gateway records only provider evidence with service authorization', async () => {
   const coordinates = [[82.43, 55], [82.44, 55.01]];
   const route = {type: 'FeatureCollection', features: [{
@@ -201,7 +227,7 @@ test('the routing gateway records only provider evidence with service authorizat
     const path = new URL(String(input)).pathname;
     calls.push(path);
     if (path === '/auth/v1/user') return Response.json({id:'synthetic-user'});
-    if (path === '/rest/v1/rpc/orbita_map_budget') return Response.json(true);
+    if (path === '/rest/v1/rpc/orbita_map_budget_v2') return Response.json(true);
     if (path === '/v1/routing') return Response.json(route);
     assert.equal(path, '/rest/v1/rpc/orbita_record_fare_route');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + serviceKey);

@@ -6,6 +6,10 @@ const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const providerKey = Deno.env.get('GEOAPIFY_SERVER_KEY') ?? '';
 const identities = new Map<string,{uid:string;expires:number}>();
 const verifying = new Map<string,Promise<string | null>>();
+type Payload = Uint8Array<ArrayBuffer>;
+const tiles = new Map<string,{bytes:Payload; expires:number}>();
+const pendingTiles = new Map<string,Promise<Payload | number>>();
+let cachedTileBytes = 0;
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 const pngHeader = [0, 0, 0, 13, 73, 72, 68, 82]; // Length and type of the IHDR chunk.
 const cors = {
@@ -71,6 +75,52 @@ function failedDependency(error: unknown, status: 502 | 503): Response {
   return response(error instanceof DOMException && error.name === 'TimeoutError' ? 504 : status);
 }
 
+async function requestPayload(plan: ReturnType<typeof upstream>): Promise<Payload | number> {
+  const url = new URL(plan.url);
+  url.searchParams.set('apiKey',providerKey);
+  const reply=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(8000)});
+  if (!reply.ok) {
+    await reply.body?.cancel();
+    return reply.status===429 ? 429 : reply.status===401 || reply.status===403 ? 503 : 502;
+  }
+  const reader=reply.body?.getReader(); if (!reader) return 502;
+  let size=0; const chunks:Uint8Array[]=[];
+  while (true) {
+    const {done,value}=await reader.read(); if(done) break;
+    size+=value.length; if(size>plan.bytes) { await reader.cancel(); return 502; }
+    chunks.push(value);
+  }
+  const bytes=new Uint8Array(size); let offset=0;
+  for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
+  return validPayload(plan.payload,bytes) ? bytes : 502;
+}
+
+async function tilePayload(plan: ReturnType<typeof upstream>): Promise<Payload | number> {
+  // Only fully validated, public map tiles are cached. Every request has
+  // already passed identity and the independent user/global budget checks.
+  const key = plan.url.pathname;
+  const cached = tiles.get(key);
+  if (cached && cached.expires > Date.now()) return cached.bytes;
+  if (cached) { tiles.delete(key); cachedTileBytes -= cached.bytes.length; }
+  const running = pendingTiles.get(key);
+  if (running) return running;
+  if (pendingTiles.size >= 32) return 503;
+  const request = requestPayload(plan);
+  pendingTiles.set(key,request);
+  try {
+    const result = await request;
+    if (typeof result === 'number') return result;
+    tiles.set(key,{bytes:result,expires:Date.now()+60_000});
+    cachedTileBytes += result.length;
+    while (tiles.size > 96 || cachedTileBytes > 8 * 1024 * 1024) {
+      const oldest = tiles.keys().next().value!;
+      cachedTileBytes -= tiles.get(oldest)!.bytes.length;
+      tiles.delete(oldest);
+    }
+    return result;
+  } finally { pendingTiles.delete(key); }
+}
+
 async function identity(token:string):Promise<string | null> {
   const known = identities.get(token);
   if (known && known.expires > Date.now()) return known.uid;
@@ -114,10 +164,13 @@ Deno.serve(async request => {
   let uid:string | null;
   try { uid=await identity(token); } catch (error) { return failedDependency(error, 503); }
   if (uid === null) return response(401);
+  const waypoints = plan.url.searchParams.get('waypoints');
   try {
-    const quota=await fetch(project+'/rest/v1/rpc/orbita_map_budget',{
+    const quota=await fetch(project+'/rest/v1/rpc/orbita_map_budget_v2',{
       method:'POST',headers:{apikey:serviceKey,Authorization:'Bearer '+serviceKey,'Content-Type':'application/json'},
-      body:JSON.stringify({p_user:uid,p_units:plan.units}),redirect:'error',signal:AbortSignal.timeout(5000)});
+      body:JSON.stringify({p_user:uid,p_units:plan.units,p_kind:plan.payload,
+        p_waypoints:waypoints === null ? null : waypoints.split(/[|,]/).map(Number)}),
+      redirect:'error',signal:AbortSignal.timeout(5000)});
     if (!quota.ok) return response(503);
     const allowed = await quota.json();
     if (allowed === false) return response(429);
@@ -126,23 +179,12 @@ Deno.serve(async request => {
     return failedDependency(error, 503);
   }
   try {
-    plan.url.searchParams.set('apiKey',providerKey);
-    const reply=await fetch(plan.url,{redirect:'error',signal:AbortSignal.timeout(8000)});
-    if (!reply.ok) return response(reply.status===429?429:reply.status===401||reply.status===403?503:502);
-    const reader=reply.body?.getReader(); if (!reader) return response(502);
-    let size=0; const chunks:Uint8Array[]=[];
-    while(true) {
-      const {done,value}=await reader.read(); if(done) break;
-      size+=value.length; if(size>plan.bytes) { await reader.cancel(); return response(502); }
-      chunks.push(value);
-    }
-    const bytes=new Uint8Array(size); let offset=0;
-    for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
-    if(!validPayload(plan.payload, bytes)) return response(502);
-    if (plan.payload === 'route') {
+    const bytes = await (plan.payload === 'tile' ? tilePayload(plan) : requestPayload(plan));
+    if (typeof bytes === 'number') return response(bytes);
+    if (waypoints !== null) {
       // Preserve route previews while the tariff migration is pending or its store is unavailable.
       // Order creation independently requires fresh server-side evidence when the rate is enabled.
-      await recordFareRoute(uid, plan.url.searchParams.get('waypoints')!, bytes).catch(() => {});
+      await recordFareRoute(uid, waypoints, bytes).catch(() => {});
     }
     const type = plan.payload === 'tile' ? 'image/png' : 'application/json';
     return new Response(bytes,{headers:{...(plan.payload === 'route' ? cors : {}),
